@@ -1,7 +1,8 @@
 import { authenticate, unauthorized } from "./auth";
 import { type Site, resolveSite } from "./hosts";
 import { type Env, json, methodNotAllowed, text } from "./http";
-import { getRedirect, handleRedirectsApi, recordVisit } from "./redirects";
+import { getRedirect, handleRedirectsApi } from "./redirects";
+import { handleStatsApi, purgeOldVisitData, recordVisit } from "./stats";
 import {
   FALLBACK_SLUG,
   RESERVED_SLUGS,
@@ -13,6 +14,7 @@ import {
 
 export type { Env } from "./http";
 export type { AuditEntry, RedirectRecord, RedirectWithVisits } from "./redirects";
+export type { LinkStats } from "./stats";
 
 export default {
   async fetch(request, env, ctx): Promise<Response> {
@@ -28,6 +30,11 @@ export default {
     }
     return handleRedirect(request, env, ctx, url, site, path);
   },
+
+  // Daily cleanup of visitor fingerprints and old breakdowns.
+  async scheduled(_controller, env): Promise<void> {
+    await purgeOldVisitData(env);
+  },
 } satisfies ExportedHandler<Env>;
 
 async function handleApi(request: Request, env: Env, url: URL, site: Site, path: string): Promise<Response> {
@@ -36,6 +43,7 @@ async function handleApi(request: Request, env: Env, url: URL, site: Site, path:
   if (path === "/api/me") {
     return request.method === "GET" ? json({ user: actor.label, hosts: site.hosts }) : methodNotAllowed("GET");
   }
+  if (path.startsWith("/api/stats/")) return handleStatsApi(request, env, site, path);
   return handleRedirectsApi(request, env, url, site, path, actor);
 }
 
@@ -64,7 +72,7 @@ async function handleRedirect(
   // Count after responding, so the visitor never waits for the write.
   if (request.method === "GET") {
     ctx.waitUntil(
-      recordVisit(env, site.host, target.slug).catch((error) => console.error("visit count failed", error)),
+      recordVisit(env, request, site, target.slug, path).catch((error) => console.error("visit count failed", error)),
     );
   }
 

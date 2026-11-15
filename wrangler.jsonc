@@ -35,6 +35,8 @@
     // The "Application Audience (AUD) Tag" of the Access application.
     "ACCESS_AUD": "b4c876c281b4ad09b281ffdaaac08c127fcfa93d3b695356238788eda3a2de60"
   },
+  // Daily cleanup of visitor fingerprints (see src/stats.ts).
+  "triggers": { "crons": ["17 0 * * *"] },
   "observability": {
     "enabled": true
   }

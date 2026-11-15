@@ -16,8 +16,20 @@ It serves several hostnames, each with its own set of links: `go.wsiwiec.com` fo
 - Destinations can be any `https` URL, except links back to the proxy itself. To restrict them, set `ALLOWED_HOSTS` in `wrangler.jsonc` to a comma-separated list of exact hostnames, e.g. `github.com,gist.github.com`.
 - The incoming query string is never forwarded to the destination.
 - Edits take effect immediately.
-- Each followed link adds one to that link's count for the day. Nothing about the visitor is stored, so these are clicks, not unique visitors. `HEAD` requests are not counted.
+- Visits are counted per link per day; see [Visit statistics](#visit-statistics).
 - `GET /healthz` returns `ok` for uptime checks.
+
+## Visit statistics
+
+Each link shows its visits, unique visitors and a bar per day for the last 30 days. **Stats** on a row opens the last 30 days in detail: countries, referring sites, and for a `_fallback` link the paths that were passed through.
+
+- **Visits** are clicks by people. Requests from crawlers, link-preview fetchers (Slack, Discord, WhatsApp and similar), uptime monitors and scripted clients still get redirected but are tallied separately as bots. `HEAD` requests are not counted at all.
+- **Unique visitors** are counted per link per day and summed, so someone who clicks on two different days counts twice.
+- **Countries** come from Cloudflare. **Referring sites** are stored as a hostname only, never the full address.
+
+What is stored about a visitor: nothing that identifies them. To tell whether a visitor was already counted today, the Worker computes a one-way fingerprint from the IP address, the browser identity and a random salt that changes every day. The IP address itself is never written. A scheduled job runs daily and deletes fingerprints and salts from past days, after which they cannot be linked to a person or to another day. Country, referrer and path breakdowns are kept for 90 days; visit and unique totals are kept indefinitely.
+
+Clicks recorded before this feature was deployed have no unique-visitor or breakdown data.
 
 ## Deploy
 

@@ -1,6 +1,7 @@
 import type { Actor } from "./auth";
 import type { Site } from "./hosts";
 import { type Env, json, methodNotAllowed, readJsonObject } from "./http";
+import { dayOf } from "./stats";
 import {
   type StatusCode,
   FALLBACK_SLUG,
@@ -21,7 +22,10 @@ export interface RedirectRecord {
 }
 
 export interface RedirectWithVisits extends RedirectRecord {
+  /** Clicks by people; bots and link-preview fetchers are excluded. */
   visits_total: number;
+  /** Distinct visitors, counted per day and summed. */
+  uniques_total: number;
   /** One count per UTC day, oldest first, ending today. */
   visits_daily: number[];
 }
@@ -57,15 +61,6 @@ export async function getRedirect(env: Env, host: string, slug: string): Promise
     .bind(host, slug)
     .first<RedirectRow>();
   return row ? { ...row, enabled: row.enabled === 1 } : null;
-}
-
-export async function recordVisit(env: Env, host: string, slug: string): Promise<void> {
-  await env.DB.prepare(
-    `INSERT INTO visits (host, slug, day, count) VALUES (?, ?, ?, 1)
-     ON CONFLICT (host, slug, day) DO UPDATE SET count = count + 1`,
-  )
-    .bind(host, slug, dayOf(Date.now()))
-    .run();
 }
 
 /** Handles `/api/redirects*` and `/api/audit` for an already-authenticated caller. */
@@ -202,20 +197,21 @@ async function listRedirects(env: Env): Promise<RedirectWithVisits[]> {
   const days = Array.from({ length: VISIT_DAYS }, (_, i) => dayOf(now - (VISIT_DAYS - 1 - i) * DAY_MS));
   const [redirects, totals, daily] = await env.DB.batch([
     env.DB.prepare("SELECT * FROM redirects ORDER BY host, slug"),
-    env.DB.prepare("SELECT host, slug, SUM(count) AS total FROM visits GROUP BY host, slug"),
+    env.DB.prepare("SELECT host, slug, SUM(count) AS total, SUM(uniques) AS uniques FROM visits GROUP BY host, slug"),
     env.DB.prepare("SELECT host, slug, day, count FROM visits WHERE day >= ?").bind(days[0]),
   ]);
 
-  type Total = { host: string; slug: string; total: number };
+  type Total = { host: string; slug: string; total: number; uniques: number };
   type Daily = { host: string; slug: string; day: string; count: number };
-  const totalByLink = new Map((totals.results as Total[]).map((row) => [`${row.host} ${row.slug}`, row.total]));
+  const totalByLink = new Map((totals.results as Total[]).map((row) => [`${row.host} ${row.slug}`, row]));
   const countByDay = new Map(
     (daily.results as Daily[]).map((row) => [`${row.host} ${row.slug} ${row.day}`, row.count]),
   );
   return (redirects.results as RedirectRow[]).map((row) => ({
     ...row,
     enabled: row.enabled === 1,
-    visits_total: totalByLink.get(`${row.host} ${row.slug}`) ?? 0,
+    visits_total: totalByLink.get(`${row.host} ${row.slug}`)?.total ?? 0,
+    uniques_total: totalByLink.get(`${row.host} ${row.slug}`)?.uniques ?? 0,
     visits_daily: days.map((day) => countByDay.get(`${row.host} ${row.slug} ${day}`) ?? 0),
   }));
 }
@@ -227,8 +223,4 @@ async function listAudit(env: Env, limit: number): Promise<AuditEntry[]> {
     previous: row.previous ? (JSON.parse(row.previous) as RedirectRecord) : null,
     current: row.current ? (JSON.parse(row.current) as RedirectRecord) : null,
   }));
-}
-
-function dayOf(timestamp: number): string {
-  return new Date(timestamp).toISOString().slice(0, 10);
 }

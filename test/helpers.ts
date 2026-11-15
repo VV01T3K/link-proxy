@@ -10,6 +10,7 @@ export const TEAM = "test.cloudflareaccess.com";
 export const AUD = "test-aud";
 export const ADMIN_EMAIL = "admin@example.com";
 const KEY_ID = "test-key";
+export const BROWSER = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
 
 // Stand in for Cloudflare Access: one signing key, published at the team's certs URL.
 const accessKey = await generateKeyPair("RS256", { extractable: true });
@@ -54,8 +55,11 @@ export async function call(
   origin = ORIGIN,
 ): Promise<Response> {
   const ctx = createExecutionContext();
+  // Requests look like a browser unless a test sets its own User-Agent.
+  const headers = new Headers(init?.headers);
+  if (!headers.has("User-Agent")) headers.set("User-Agent", BROWSER);
   const response = await worker.fetch(
-    new Request<unknown, IncomingRequestCfProperties>(origin + path, init),
+    new Request<unknown, IncomingRequestCfProperties>(origin + path, { ...init, headers }),
     withEnv,
     ctx,
   );

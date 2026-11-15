@@ -104,6 +104,7 @@ function sparkline(daily) {
   return svg;
 }
 
+const COLUMNS = ["Link", "Destination", "Type", "On", "Visits", "Unique", "Last 30 days", "Changed", ""];
 const publicPath = (slug) => (slug === ROOT_SLUG ? "/" : slug === FALLBACK_SLUG ? "/*" : `/${slug}`);
 /** How a link is named in messages, e.g. `github.example.com/cruise`. */
 const linkName = (item) => item.host + publicPath(item.slug);
@@ -154,7 +155,23 @@ function redirectRow(record, reload) {
   enabled.addEventListener("change", () => commit(null));
 
   const url = publicUrl(record);
-  return h(
+  const detailCell = h("td", { colSpan: COLUMNS.length });
+  const detail = h("tr", { className: "detail", hidden: true }, detailCell);
+  const statsButton = h("button", { className: "quiet", "aria-expanded": "false" }, "Stats");
+  statsButton.addEventListener("click", () => {
+    if (!detail.hidden) {
+      detail.hidden = true;
+      statsButton.setAttribute("aria-expanded", "false");
+      return;
+    }
+    run(statsButton, async () => {
+      detailCell.replaceChildren(statsPanel(record, await api("GET", `/api/stats/${record.host}/${record.slug}`)));
+      detail.hidden = false;
+      statsButton.setAttribute("aria-expanded", "true");
+    });
+  });
+
+  const row = h(
     "tr",
     { className: record.enabled ? "" : "off" },
     h(
@@ -168,12 +185,15 @@ function redirectRow(record, reload) {
     h("td", {}, status),
     h("td", {}, enabled),
     h("td", { className: "num" }, record.visits_total.toLocaleString()),
+    h("td", { className: "num" }, record.uniques_total.toLocaleString()),
     h("td", {}, sparkline(record.visits_daily)),
     h("td", { className: "muted small" }, when(record.updated_at)),
     h(
       "td",
       { className: "actions" },
       save,
+      " ",
+      statsButton,
       " ",
       h(
         "button",
@@ -203,6 +223,65 @@ function redirectRow(record, reload) {
         },
         "Delete",
       ),
+    ),
+  );
+  return [row, detail];
+}
+
+function breakdown(title, rows, empty) {
+  const max = Math.max(1, ...rows.map((row) => row.count));
+  return h(
+    "div",
+    { className: "breakdown" },
+    h("h3", {}, title),
+    rows.length === 0
+      ? h("p", { className: "muted small" }, empty)
+      : h(
+          "ul",
+          { className: "bars" },
+          rows.map((row) =>
+            h(
+              "li",
+              {},
+              h("span", { className: "bar-label", title: row.value }, row.value),
+              h("meter", { min: 0, max, value: row.count, "aria-hidden": "true" }),
+              h("span", { className: "num" }, row.count.toLocaleString()),
+            ),
+          ),
+        ),
+  );
+}
+
+function statsPanel(record, stats) {
+  const countryName = new Intl.DisplayNames(undefined, { type: "region" });
+  const countries = stats.countries.map((row) => {
+    let name = row.value;
+    try {
+      name = countryName.of(row.value) ?? row.value;
+    } catch {
+      // Not a region code the browser knows; show it as stored.
+    }
+    return { value: name, count: row.count };
+  });
+  return h(
+    "div",
+    { className: "stats" },
+    h(
+      "p",
+      {},
+      `Last ${stats.days} days: `,
+      h("strong", {}, stats.visits.toLocaleString()),
+      ` visit${stats.visits === 1 ? "" : "s"} from `,
+      h("strong", {}, stats.uniques.toLocaleString()),
+      ` unique visitor${stats.uniques === 1 ? "" : "s"}. `,
+      h("span", { className: "muted" }, `${stats.bots.toLocaleString()} more from bots and link previews, not counted.`),
+    ),
+    h(
+      "div",
+      { className: "breakdowns" },
+      breakdown("Countries", countries, "No visits yet."),
+      breakdown("Referring sites", stats.referrers, "No visits yet."),
+      record.slug === FALLBACK_SLUG && breakdown("Paths passed through", stats.paths, "No paths yet."),
     ),
   );
 }
@@ -355,12 +434,12 @@ async function renderDashboard() {
                 h(
                   "tr",
                   {},
-                  ["Link", "Destination", "Type", "On", "Visits", "Last 30 days", "Changed", ""].map((title) =>
+                  COLUMNS.map((title) =>
                     h("th", { scope: "col" }, title),
                   ),
                 ),
               ),
-              h("tbody", {}, links.map((record) => redirectRow(record, reload))),
+              h("tbody", {}, links.flatMap((record) => redirectRow(record, reload))),
             ),
           );
     return h("section", { className: "card" }, h("h2", {}, host), table);
