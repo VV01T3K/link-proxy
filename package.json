@@ -1,0 +1,24 @@
+{
+  "name": "link-proxy",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --local-upstream localhost:8787 --upstream-protocol http",
+    "migrate:local": "wrangler d1 migrations apply link-proxy --local",
+    "migrate": "wrangler d1 migrations apply link-proxy --remote",
+    "deploy": "wrangler deploy",
+    "types": "wrangler types",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.8.1",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.0",
+    "wrangler": "^4.161.0"
+  },
+  "dependencies": {
+    "jose": "^6.2.17"
+  }
+}
