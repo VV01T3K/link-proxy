@@ -1,4 +1,5 @@
 const ROOT_SLUG = "_root";
+const FALLBACK_SLUG = "_fallback";
 const app = document.getElementById("app");
 const statusEl = document.getElementById("status");
 let statusTimer;
@@ -103,7 +104,15 @@ function sparkline(daily) {
   return svg;
 }
 
-const publicPath = (slug) => (slug === ROOT_SLUG ? "/" : `/${slug}`);
+const publicPath = (slug) => (slug === ROOT_SLUG ? "/" : slug === FALLBACK_SLUG ? "/*" : `/${slug}`);
+/** How a link is named in messages, e.g. `github.example.com/cruise`. */
+const linkName = (item) => item.host + publicPath(item.slug);
+const apiPath = (item) => `/api/redirects/${item.host}/${item.slug}`;
+/** The address a visitor would open. In local development every hostname is served from this page's origin. */
+function publicUrl(item) {
+  const origin = location.hostname === item.host || location.hostname !== "localhost" ? `https://${item.host}` : location.origin;
+  return origin + (item.slug === ROOT_SLUG || item.slug === FALLBACK_SLUG ? "/" : `/${item.slug}`);
+}
 const when = (iso) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 function redirectRow(record, reload) {
@@ -122,14 +131,14 @@ function redirectRow(record, reload) {
     run(
       button,
       async () => {
-        await api("PUT", `/api/redirects/${record.slug}`, {
+        await api("PUT", apiPath(record), {
           destination_url: destination.value.trim(),
           status_code: Number(status.value),
           enabled: enabled.checked,
         });
         await reload();
       },
-      `Saved ${publicPath(record.slug)}`,
+      `Saved ${linkName(record)}`,
     );
 
   destination.addEventListener("input", () => (save.disabled = destination.value.trim() === record.destination_url));
@@ -144,7 +153,7 @@ function redirectRow(record, reload) {
   status.addEventListener("change", () => commit(null));
   enabled.addEventListener("change", () => commit(null));
 
-  const url = location.origin + publicPath(record.slug);
+  const url = publicUrl(record);
   return h(
     "tr",
     { className: record.enabled ? "" : "off" },
@@ -153,6 +162,7 @@ function redirectRow(record, reload) {
       { className: "link" },
       h("a", { href: url, target: "_blank", rel: "noreferrer" }, publicPath(record.slug)),
       record.slug === ROOT_SLUG && h("span", { className: "muted small" }, " (bare domain)"),
+      record.slug === FALLBACK_SLUG && h("span", { className: "muted small" }, " (everything else)"),
     ),
     h("td", { className: "dest" }, destination),
     h("td", {}, status),
@@ -180,14 +190,14 @@ function redirectRow(record, reload) {
         {
           className: "quiet danger",
           onclick: (event) => {
-            if (!confirm(`Delete ${publicPath(record.slug)}? You can undo this from History.`)) return;
+            if (!confirm(`Delete ${linkName(record)}? You can undo this from History.`)) return;
             run(
               event.currentTarget,
               async () => {
-                await api("DELETE", `/api/redirects/${record.slug}`);
+                await api("DELETE", apiPath(record));
                 await reload();
               },
-              `Deleted ${publicPath(record.slug)}`,
+              `Deleted ${linkName(record)}`,
             );
           },
         },
@@ -197,13 +207,21 @@ function redirectRow(record, reload) {
   );
 }
 
-function addForm(reload) {
+function addForm(hosts, reload) {
+  const remembered = sessionStorage.getItem("add-host");
+  const host = h(
+    "select",
+    {},
+    hosts.map((name) => h("option", { value: name }, name)),
+  );
+  if (hosts.includes(remembered)) host.value = remembered;
+  host.addEventListener("change", () => sessionStorage.setItem("add-host", host.value));
   const slug = h("input", {
     type: "text",
     placeholder: "portfolio",
     required: true,
-    pattern: "_root|[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?",
-    title: "Lowercase letters, digits and inner hyphens. Use _root for the bare domain.",
+    pattern: "_root|_fallback|[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?",
+    title: "Lowercase letters, digits and inner hyphens, or one of the special names _root and _fallback.",
     autocapitalize: "none",
   });
   const destination = h("input", { type: "url", placeholder: "https://…", required: true });
@@ -213,21 +231,18 @@ function addForm(reload) {
       className: "card",
       onsubmit: (event) => {
         event.preventDefault();
-        const form = event.currentTarget;
-        const name = slug.value.trim();
+        const item = { host: host.value, slug: slug.value.trim() };
         run(
           event.submitter,
           async () => {
-            const existing = await api("GET", `/api/redirects/${name}`).catch((error) =>
+            const existing = await api("GET", apiPath(item)).catch((error) =>
               error.status === 404 ? null : Promise.reject(error),
             );
-            if (existing) throw new Error(`${publicPath(name)} already exists. Edit it in the table below.`);
-            await api("PUT", `/api/redirects/${name}`, { destination_url: destination.value.trim() });
-            form.reset();
+            if (existing) throw new Error(`${linkName(item)} already exists. Edit it in the table below.`);
+            await api("PUT", apiPath(item), { destination_url: destination.value.trim() });
             await reload();
-            slug.focus();
           },
-          `Added ${publicPath(name)}`,
+          `Added ${linkName(item)}`,
         );
       },
     },
@@ -235,16 +250,21 @@ function addForm(reload) {
     h(
       "div",
       { className: "row" },
-      h("label", {}, `Short name (${location.host}/…)`, slug),
+      h("label", {}, "Hostname", host),
+      h("label", {}, "Short name", slug),
       h("label", { className: "grow" }, "Destination", destination),
       h("button", { className: "primary" }, "Add link"),
     ),
-    h("p", { className: "muted small" }, "Use the short name _root to redirect the bare domain."),
+    h(
+      "p",
+      { className: "muted small" },
+      "Special short names: _root redirects the bare hostname. _fallback catches every path without its own link and appends that path to the destination.",
+    ),
   );
 }
 
 function describe(entry) {
-  const path = publicPath(entry.slug);
+  const path = linkName(entry);
   if (entry.action === "delete") return `Deleted ${path} (was ${entry.previous?.destination_url ?? "unknown"})`;
   if (!entry.previous) return `Created ${path} → ${entry.current.destination_url}`;
   const changes = [];
@@ -262,9 +282,9 @@ function describe(entry) {
 async function undo(entry) {
   if (entry.previous) {
     const { destination_url, status_code, enabled } = entry.previous;
-    await api("PUT", `/api/redirects/${entry.slug}`, { destination_url, status_code, enabled });
+    await api("PUT", apiPath(entry), { destination_url, status_code, enabled });
   } else {
-    await api("DELETE", `/api/redirects/${entry.slug}`);
+    await api("DELETE", apiPath(entry));
   }
 }
 
@@ -309,38 +329,42 @@ function historyPanel(entries, reload) {
 
 async function renderDashboard() {
   const reload = renderDashboard;
-  const [{ user }, { redirects }, { entries }] = await Promise.all([
+  const [{ user, hosts }, { redirects }, { entries }] = await Promise.all([
     api("GET", "/api/me"),
     api("GET", "/api/redirects"),
     api("GET", "/api/audit?limit=50"),
   ]);
-  // The bare-domain mapping sorts first.
-  redirects.sort((a, b) => (b.slug === ROOT_SLUG) - (a.slug === ROOT_SLUG));
   const totalVisits = redirects.reduce((sum, record) => sum + record.visits_total, 0);
+  // Within a hostname: the bare domain first, then named links, then the catch-all.
+  const rank = (record) => (record.slug === ROOT_SLUG ? 0 : record.slug === FALLBACK_SLUG ? 2 : 1);
 
-  const table =
-    redirects.length === 0
-      ? h("p", { className: "muted" }, "No links yet. Add your first one above.")
-      : h(
-          "div",
-          { className: "table-wrap" },
-          h(
-            "table",
-            {},
+  const hostCards = hosts.map((host) => {
+    const links = redirects.filter((record) => record.host === host).sort((a, b) => rank(a) - rank(b));
+    const table =
+      links.length === 0
+        ? h("p", { className: "muted" }, "No links on this hostname yet.")
+        : h(
+            "div",
+            { className: "table-wrap" },
             h(
-              "thead",
+              "table",
               {},
               h(
-                "tr",
+                "thead",
                 {},
-                ["Link", "Destination", "Type", "On", "Visits", "Last 30 days", "Changed", ""].map((title) =>
-                  h("th", { scope: "col" }, title),
+                h(
+                  "tr",
+                  {},
+                  ["Link", "Destination", "Type", "On", "Visits", "Last 30 days", "Changed", ""].map((title) =>
+                    h("th", { scope: "col" }, title),
+                  ),
                 ),
               ),
+              h("tbody", {}, links.map((record) => redirectRow(record, reload))),
             ),
-            h("tbody", {}, redirects.map((record) => redirectRow(record, reload))),
-          ),
-        );
+          );
+    return h("section", { className: "card" }, h("h2", {}, host), table);
+  });
 
   app.replaceChildren(
     h(
@@ -350,14 +374,14 @@ async function renderDashboard() {
       h(
         "span",
         { className: "muted" },
-        `${location.host} · ${redirects.length} link${redirects.length === 1 ? "" : "s"} · ${totalVisits.toLocaleString()} visits`,
+        `${redirects.length} link${redirects.length === 1 ? "" : "s"} · ${totalVisits.toLocaleString()} visits`,
       ),
       h("span", { className: "spacer" }),
       h("span", { className: "muted small" }, user),
       h("a", { href: "/cdn-cgi/access/logout" }, "Sign out"),
     ),
-    addForm(reload),
-    h("section", { className: "card" }, h("h2", {}, "Links"), table),
+    addForm(hosts, reload),
+    ...hostCards,
     historyPanel(entries, reload),
   );
 

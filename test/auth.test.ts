@@ -13,7 +13,7 @@ describe("Cloudflare Access tokens", () => {
   it("accepts a valid token and reports who is signed in", async () => {
     const res = await call("/api/me", { headers: AUTH });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ user: ADMIN_EMAIL });
+    expect(await res.json()).toEqual({ user: ADMIN_EMAIL, hosts: ["go.example", "github.example"] });
   });
 
   it("rejects a request with no token", async () => {
@@ -95,7 +95,7 @@ describe("local development sign-in", () => {
 
   it("signs in as the configured user on localhost", async () => {
     const res = await call("/api/me", undefined, devEnv, "http://localhost:8787");
-    expect(await res.json()).toEqual({ user: "dev@localhost" });
+    expect(await res.json()).toMatchObject({ user: "dev@localhost" });
   });
 
   it("is ignored on any other hostname", async () => {
@@ -105,7 +105,7 @@ describe("local development sign-in", () => {
 
   it("still refuses cross-site writes", async () => {
     const res = await call(
-      "/api/redirects/dev-csrf",
+      "/api/redirects/go.example/dev-csrf",
       { method: "PUT", headers: { Origin: "https://evil.example" }, body: JSON.stringify(DESTINATION) },
       devEnv,
       "http://localhost:8787",

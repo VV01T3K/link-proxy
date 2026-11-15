@@ -4,11 +4,15 @@ Stable short links that redirect to destinations you can change later. A Cloudfl
 
 `https://go.wsiwiec.com/portfolio` → any `https` URL, and the target can be changed without touching links already shared.
 
+It serves several hostnames, each with its own set of links: `go.wsiwiec.com` for general short links and `github.wsiwiec.com` for GitHub shortcuts.
+
 ## Behaviour
 
 - `GET /:slug` answers with a 302 (or 307) and `Cache-Control: no-store`. Unknown and disabled slugs return 404.
 - Slugs are 1–64 lowercase letters, digits and inner hyphens. `api`, `admin` and `healthz` are reserved. Lookups ignore case and a trailing slash.
-- The special slug `_root` is the mapping for the bare domain (`https://go.wsiwiec.com/`). Without it, the bare domain returns 404.
+- The special slug `_root` is the mapping for a bare hostname (`https://go.wsiwiec.com/`).
+- The special slug `_fallback` catches every path on its hostname that has no link of its own and appends that path to its destination. With `_fallback` on `github.wsiwiec.com` set to `https://github.com/VV01T3K`, `github.wsiwiec.com/link-proxy/issues` goes to `https://github.com/VV01T3K/link-proxy/issues`. A named link always wins, a paused link stays paused, and the bare hostname goes to the fallback address when it has no `_root`.
+- Without a `_root` or `_fallback`, anything undefined returns 404.
 - Destinations can be any `https` URL, except links back to the proxy itself. To restrict them, set `ALLOWED_HOSTS` in `wrangler.jsonc` to a comma-separated list of exact hostnames, e.g. `github.com,gist.github.com`.
 - The incoming query string is never forwarded to the destination.
 - Edits take effect immediately.
@@ -34,7 +38,11 @@ npm run migrate      # creates the tables in the remote database
 npx wrangler deploy
 ```
 
-The deploy creates the DNS record and certificate for `go.wsiwiec.com`. To use a different hostname, change `routes` in `wrangler.jsonc`.
+The deploy creates the DNS record and certificate for each hostname in `routes`.
+
+### Hostnames
+
+To add or change a hostname, edit both `routes` and `LINK_HOSTS` in `wrangler.jsonc`, then deploy. The first hostname in `LINK_HOSTS` carries the admin page and API, and is the only one Cloudflare Access needs to cover; the others serve redirects only.
 
 Public redirects work from this point. The admin API rejects every request until step 3 is done.
 
@@ -72,7 +80,7 @@ Open `https://go.wsiwiec.com/admin`. Cloudflare asks you to log in, then shows t
 
 From the page you can:
 
-- add a link, edit its destination (Enter or Save), switch between 302 and 307, pause it with the checkbox, copy its URL, or delete it;
+- add a link on any hostname, edit its destination (Enter or Save), switch between 302 and 307, pause it with the checkbox, copy its URL, or delete it;
 - see each link's total visits and a bar per day for the last 30 days;
 - open **History** to see every change and who made it, and **Undo** any of them.
 
@@ -90,13 +98,14 @@ export LP=https://go.wsiwiec.com
 AUTH=(-H "CF-Access-Client-Id: <client id>" -H "CF-Access-Client-Secret: <client secret>")
 
 # Create or replace (status_code and enabled are optional; defaults are 302 and true)
-curl -X PUT "$LP/api/redirects/portfolio" "${AUTH[@]}" \
+# Links are addressed as /api/redirects/<hostname>/<short name>
+curl -X PUT "$LP/api/redirects/go.wsiwiec.com/portfolio" "${AUTH[@]}" \
   -d '{"destination_url": "https://github.com/octocat", "status_code": 302, "enabled": true}'
 
-curl "$LP/api/redirects/portfolio" "${AUTH[@]}"            # read one
-curl "$LP/api/redirects" "${AUTH[@]}"                      # list all, with visit counts
-curl -X DELETE "$LP/api/redirects/portfolio" "${AUTH[@]}"  # delete
-curl "$LP/api/audit?limit=50" "${AUTH[@]}"                 # recent changes, newest first
+curl "$LP/api/redirects/go.wsiwiec.com/portfolio" "${AUTH[@]}"            # read one
+curl "$LP/api/redirects" "${AUTH[@]}"                                     # list all, with visit counts
+curl -X DELETE "$LP/api/redirects/go.wsiwiec.com/portfolio" "${AUTH[@]}"  # delete
+curl "$LP/api/audit?limit=50" "${AUTH[@]}"                                # recent changes, newest first
 ```
 
 `PUT` replaces the whole mapping, so send every field you want to keep. Deleting a link keeps its visit counts, so they return if the link is restored.

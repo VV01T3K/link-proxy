@@ -1,7 +1,15 @@
 import { authenticate, unauthorized } from "./auth";
+import { type Site, resolveSite } from "./hosts";
 import { type Env, json, methodNotAllowed, text } from "./http";
 import { getRedirect, handleRedirectsApi, recordVisit } from "./redirects";
-import { ROOT_SLUG, isValidSlug, parseAllowedHosts, validateDestination } from "./validation";
+import {
+  FALLBACK_SLUG,
+  RESERVED_SLUGS,
+  ROOT_SLUG,
+  isValidSlug,
+  parseAllowedHosts,
+  validateDestination,
+} from "./validation";
 
 export type { Env } from "./http";
 export type { AuditEntry, RedirectRecord, RedirectWithVisits } from "./redirects";
@@ -10,20 +18,25 @@ export default {
   async fetch(request, env, ctx): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, "");
+    const site = resolveSite(env, url);
 
     if (path === "/healthz") return text("ok", 200);
-    if (path === "/api" || path.startsWith("/api/")) return handleApi(request, env, url, path);
-    return handleRedirect(request, env, ctx, url, path);
+    if (path === "/api" || path.startsWith("/api/")) {
+      // Only the admin hostname is behind Cloudflare Access, so only it serves the API.
+      if (!site.isAdminHost) return json({ error: "Not found" }, 404);
+      return handleApi(request, env, url, site, path);
+    }
+    return handleRedirect(request, env, ctx, url, site, path);
   },
 } satisfies ExportedHandler<Env>;
 
-async function handleApi(request: Request, env: Env, url: URL, path: string): Promise<Response> {
+async function handleApi(request: Request, env: Env, url: URL, site: Site, path: string): Promise<Response> {
   const actor = await authenticate(request, env, url);
   if (!actor) return unauthorized();
   if (path === "/api/me") {
-    return request.method === "GET" ? json({ user: actor.label }) : methodNotAllowed("GET");
+    return request.method === "GET" ? json({ user: actor.label, hosts: site.hosts }) : methodNotAllowed("GET");
   }
-  return handleRedirectsApi(request, env, url, path, actor);
+  return handleRedirectsApi(request, env, url, site, path, actor);
 }
 
 async function handleRedirect(
@@ -31,30 +44,77 @@ async function handleRedirect(
   env: Env,
   ctx: ExecutionContext,
   url: URL,
+  site: Site,
   path: string,
 ): Promise<Response> {
   if (request.method !== "GET" && request.method !== "HEAD") {
     return text("Method not allowed", 405, { Allow: "GET, HEAD" });
   }
-  // The bare domain uses the root mapping; `/_root` itself is not a public slug.
-  const slug = path === "" ? ROOT_SLUG : path.slice(1).toLowerCase();
-  if (path !== "" && !isValidSlug(slug)) return text("Not found", 404);
 
-  const record = await getRedirect(env, slug);
-  if (!record || !record.enabled) return text("Not found", 404);
+  const target = await findTarget(env, site.host, path);
+  if (!target) return text("Not found", 404);
 
   // Re-check on the way out so tightening ALLOWED_HOSTS also covers stored mappings.
-  const destination = validateDestination(record.destination_url, parseAllowedHosts(env.ALLOWED_HOSTS), url.hostname);
+  const destination = validateDestination(target.url, parseAllowedHosts(env.ALLOWED_HOSTS), [
+    ...site.hosts,
+    url.hostname,
+  ]);
   if (!destination.ok) return text("Not found", 404);
 
   // Count after responding, so the visitor never waits for the write.
   if (request.method === "GET") {
-    ctx.waitUntil(recordVisit(env, slug).catch((error) => console.error("visit count failed", error)));
+    ctx.waitUntil(
+      recordVisit(env, site.host, target.slug).catch((error) => console.error("visit count failed", error)),
+    );
   }
 
   // The incoming query string is deliberately not forwarded.
   return new Response(null, {
-    status: record.status_code,
+    status: target.status,
     headers: { Location: destination.url, "Cache-Control": "no-store" },
   });
+}
+
+interface Target {
+  url: string;
+  status: number;
+  /** The mapping that produced this redirect, for visit counting. */
+  slug: string;
+}
+
+/**
+ * A named link wins. Anything else goes to the hostname's fallback, if it has
+ * one, with the requested path appended to the fallback's address.
+ */
+async function findTarget(env: Env, host: string, path: string): Promise<Target | null> {
+  // The bare domain uses the root mapping; `/_root` itself is not a public slug.
+  const slug = path === "" ? ROOT_SLUG : path.slice(1).toLowerCase();
+  if (path === "" || isValidSlug(slug)) {
+    const record = await getRedirect(env, host, slug);
+    // A paused link stays paused rather than falling through.
+    if (record) return record.enabled ? { url: record.destination_url, status: record.status_code, slug } : null;
+  }
+
+  const firstSegment = path.split("/")[1]?.toLowerCase() ?? "";
+  if (RESERVED_SLUGS.has(firstSegment) || firstSegment === ROOT_SLUG || firstSegment === FALLBACK_SLUG) return null;
+
+  const fallback = await getRedirect(env, host, FALLBACK_SLUG);
+  if (!fallback?.enabled) return null;
+  const joined = appendPath(fallback.destination_url, path);
+  return joined ? { url: joined, status: fallback.status_code, slug: FALLBACK_SLUG } : null;
+}
+
+/** Appends a request path beneath a base address, refusing anything that would escape it. */
+function appendPath(base: string, path: string): string | null {
+  try {
+    const root = new URL(base);
+    root.search = "";
+    root.hash = "";
+    if (!root.pathname.endsWith("/")) root.pathname += "/";
+    const joined = new URL(root.href + path.replace(/^\/+/, ""));
+    if (joined.origin !== root.origin || !joined.pathname.startsWith(root.pathname)) return null;
+    return joined.href;
+  } catch {
+    return null;
+  }
 }

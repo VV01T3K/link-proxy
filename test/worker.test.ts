@@ -49,7 +49,7 @@ describe("public redirects", () => {
   });
 
   it("redirects the bare domain only once a root mapping exists", async () => {
-    await call("/api/redirects/_root", { method: "DELETE", headers: AUTH });
+    await call("/api/redirects/go.example/_root", { method: "DELETE", headers: AUTH });
     expect((await call("/")).status).toBe(404);
     await put("_root", { destination_url: "https://github.com/octocat" });
     const res = await call("/");
@@ -68,11 +68,11 @@ describe("public redirects", () => {
   it("redirects to any https site when the allowlist is *, but never to itself", async () => {
     const open = { ...env, ALLOWED_HOSTS: "*" };
     const body = (destination_url: string) => ({ method: "PUT", headers: AUTH, body: JSON.stringify({ destination_url }) });
-    expect((await call("/api/redirects/anywhere", body("https://example.com/page"), open)).status).toBe(201);
+    expect((await call("/api/redirects/go.example/anywhere", body("https://example.com/page"), open)).status).toBe(201);
     expect((await call("/anywhere", undefined, open)).headers.get("Location")).toBe("https://example.com/page");
     // Tightening the allowlist again switches the link off without deleting it.
     expect((await call("/anywhere")).status).toBe(404);
-    expect((await call("/api/redirects/loop", body("https://go.example/anywhere"), open)).status).toBe(400);
+    expect((await call("/api/redirects/go.example/loop", body("https://go.example/anywhere"), open)).status).toBe(400);
   });
 
   it("rejects non-GET methods", async () => {
@@ -112,7 +112,7 @@ describe("visit counts", () => {
 
   it("includes older days in the total but not in the 30-day series", async () => {
     await put("aged", { destination_url: "https://github.com/octocat" });
-    await env.DB.prepare("INSERT INTO visits (slug, day, count) VALUES ('aged', '2020-01-01', 7)").run();
+    await env.DB.prepare("INSERT INTO visits (host, slug, day, count) VALUES ('go.example', 'aged', '2020-01-01', 7)").run();
     await call("/aged");
     const record = await listed("aged");
     expect(record?.visits_total).toBe(8);
@@ -133,15 +133,15 @@ describe("redirects API", () => {
     });
     expect(Date.parse(record.updated_at)).not.toBeNaN();
 
-    const read = await call("/api/redirects/crud", { headers: AUTH });
+    const read = await call("/api/redirects/go.example/crud", { headers: AUTH });
     expect(await read.json()).toEqual(record);
     expect(await listed("crud")).toMatchObject(record);
 
-    const deleted = await call("/api/redirects/crud", { method: "DELETE", headers: AUTH });
+    const deleted = await call("/api/redirects/go.example/crud", { method: "DELETE", headers: AUTH });
     expect(deleted.status).toBe(204);
     expect((await call("/crud")).status).toBe(404);
-    expect((await call("/api/redirects/crud", { headers: AUTH })).status).toBe(404);
-    expect((await call("/api/redirects/crud", { method: "DELETE", headers: AUTH })).status).toBe(404);
+    expect((await call("/api/redirects/go.example/crud", { headers: AUTH })).status).toBe(404);
+    expect((await call("/api/redirects/go.example/crud", { method: "DELETE", headers: AUTH })).status).toBe(404);
   });
 
   it.each([
@@ -165,14 +165,14 @@ describe("redirects API", () => {
 
   it("returns 405 for unsupported methods and 404 for unknown API paths", async () => {
     expect((await call("/api/redirects", { method: "POST", headers: AUTH })).status).toBe(405);
-    expect((await call("/api/redirects/some-slug", { method: "PATCH", headers: AUTH })).status).toBe(405);
+    expect((await call("/api/redirects/go.example/some-slug", { method: "PATCH", headers: AUTH })).status).toBe(405);
     expect((await call("/api/nope", { headers: AUTH })).status).toBe(404);
   });
 
   it("records an audit trail, newest first, naming who made each change", async () => {
     await put("audited", { destination_url: "https://github.com/one" });
     await put("audited", { destination_url: "https://github.com/two" });
-    await call("/api/redirects/audited", { method: "DELETE", headers: AUTH });
+    await call("/api/redirects/go.example/audited", { method: "DELETE", headers: AUTH });
 
     const res = await call("/api/audit?limit=200", { headers: AUTH });
     const { entries } = await res.json<{ entries: AuditEntry[] }>();

@@ -1,7 +1,9 @@
 import type { Actor } from "./auth";
+import type { Site } from "./hosts";
 import { type Env, json, methodNotAllowed, readJsonObject } from "./http";
 import {
   type StatusCode,
+  FALLBACK_SLUG,
   ROOT_SLUG,
   isManageableSlug,
   isStatusCode,
@@ -10,6 +12,7 @@ import {
 } from "./validation";
 
 export interface RedirectRecord {
+  host: string;
   slug: string;
   destination_url: string;
   status_code: StatusCode;
@@ -27,6 +30,7 @@ export interface AuditEntry {
   id: number;
   at: string;
   action: "put" | "delete";
+  host: string;
   slug: string;
   actor: string;
   previous: RedirectRecord | null;
@@ -48,17 +52,19 @@ const AUDIT_MAX_LIMIT = 200;
 const PUT_FIELDS = new Set(["destination_url", "status_code", "enabled"]);
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-export async function getRedirect(env: Env, slug: string): Promise<RedirectRecord | null> {
-  const row = await env.DB.prepare("SELECT * FROM redirects WHERE slug = ?").bind(slug).first<RedirectRow>();
+export async function getRedirect(env: Env, host: string, slug: string): Promise<RedirectRecord | null> {
+  const row = await env.DB.prepare("SELECT * FROM redirects WHERE host = ? AND slug = ?")
+    .bind(host, slug)
+    .first<RedirectRow>();
   return row ? { ...row, enabled: row.enabled === 1 } : null;
 }
 
-export async function recordVisit(env: Env, slug: string): Promise<void> {
+export async function recordVisit(env: Env, host: string, slug: string): Promise<void> {
   await env.DB.prepare(
-    `INSERT INTO visits (slug, day, count) VALUES (?, ?, 1)
-     ON CONFLICT (slug, day) DO UPDATE SET count = count + 1`,
+    `INSERT INTO visits (host, slug, day, count) VALUES (?, ?, ?, 1)
+     ON CONFLICT (host, slug, day) DO UPDATE SET count = count + 1`,
   )
-    .bind(slug, dayOf(Date.now()))
+    .bind(host, slug, dayOf(Date.now()))
     .run();
 }
 
@@ -67,6 +73,7 @@ export async function handleRedirectsApi(
   request: Request,
   env: Env,
   url: URL,
+  site: Site,
   path: string,
   actor: Actor,
 ): Promise<Response> {
@@ -84,13 +91,16 @@ export async function handleRedirectsApi(
     return json({ entries: await listAudit(env, limit) });
   }
 
-  const match = /^\/api\/redirects\/([^/]+)$/.exec(path);
+  const match = /^\/api\/redirects\/([^/]+)\/([^/]+)$/.exec(path);
   if (!match) return json({ error: "Not found" }, 404);
-  const slug = match[1];
+  const [, host, slug] = match;
+  if (!site.hosts.includes(host)) {
+    return json({ error: `Unknown hostname: use one of ${site.hosts.join(", ")}` }, 400);
+  }
   if (!isManageableSlug(slug)) {
     return json(
       {
-        error: `Invalid slug: use 1-64 lowercase letters, digits and inner hyphens ('api', 'admin' and 'healthz' are reserved), or '${ROOT_SLUG}' for the bare domain`,
+        error: `Invalid slug: use 1-64 lowercase letters, digits and inner hyphens ('api', 'admin' and 'healthz' are reserved), '${ROOT_SLUG}' for the bare domain, or '${FALLBACK_SLUG}' for every other path`,
       },
       400,
     );
@@ -98,17 +108,17 @@ export async function handleRedirectsApi(
 
   switch (request.method) {
     case "GET": {
-      const record = await getRedirect(env, slug);
+      const record = await getRedirect(env, host, slug);
       return record ? json(record) : json({ error: "Not found" }, 404);
     }
     case "PUT":
-      return putRedirect(request, env, url, slug, actor);
+      return putRedirect(request, env, url, site, host, slug, actor);
     case "DELETE": {
-      const previous = await getRedirect(env, slug);
+      const previous = await getRedirect(env, host, slug);
       if (!previous) return json({ error: "Not found" }, 404);
       await env.DB.batch([
-        env.DB.prepare("DELETE FROM redirects WHERE slug = ?").bind(slug),
-        auditStatement(env, "delete", slug, actor, previous, null),
+        env.DB.prepare("DELETE FROM redirects WHERE host = ? AND slug = ?").bind(host, slug),
+        auditStatement(env, "delete", host, slug, actor, previous, null),
       ]);
       return new Response(null, { status: 204 });
     }
@@ -117,7 +127,15 @@ export async function handleRedirectsApi(
   }
 }
 
-async function putRedirect(request: Request, env: Env, url: URL, slug: string, actor: Actor): Promise<Response> {
+async function putRedirect(
+  request: Request,
+  env: Env,
+  url: URL,
+  site: Site,
+  host: string,
+  slug: string,
+  actor: Actor,
+): Promise<Response> {
   const input = await readJsonObject(request);
   if (input instanceof Response) return input;
   const unknown = Object.keys(input).filter((key) => !PUT_FIELDS.has(key));
@@ -125,7 +143,10 @@ async function putRedirect(request: Request, env: Env, url: URL, slug: string, a
     return json({ error: `Unknown field(s): ${unknown.join(", ")}` }, 400);
   }
 
-  const destination = validateDestination(input.destination_url, parseAllowedHosts(env.ALLOWED_HOSTS), url.hostname);
+  const destination = validateDestination(input.destination_url, parseAllowedHosts(env.ALLOWED_HOSTS), [
+    ...site.hosts,
+    url.hostname,
+  ]);
   if (!destination.ok) return json({ error: destination.error }, 400);
 
   const statusCode = input.status_code ?? 302;
@@ -134,8 +155,9 @@ async function putRedirect(request: Request, env: Env, url: URL, slug: string, a
   const enabled = input.enabled ?? true;
   if (typeof enabled !== "boolean") return json({ error: "enabled must be a boolean" }, 400);
 
-  const previous = await getRedirect(env, slug);
+  const previous = await getRedirect(env, host, slug);
   const current: RedirectRecord = {
+    host,
     slug,
     destination_url: destination.url,
     status_code: statusCode,
@@ -144,11 +166,11 @@ async function putRedirect(request: Request, env: Env, url: URL, slug: string, a
   };
   await env.DB.batch([
     env.DB.prepare(
-      `INSERT INTO redirects (slug, destination_url, status_code, enabled, updated_at) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT (slug) DO UPDATE SET destination_url = excluded.destination_url,
+      `INSERT INTO redirects (host, slug, destination_url, status_code, enabled, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (host, slug) DO UPDATE SET destination_url = excluded.destination_url,
          status_code = excluded.status_code, enabled = excluded.enabled, updated_at = excluded.updated_at`,
-    ).bind(slug, current.destination_url, current.status_code, current.enabled ? 1 : 0, current.updated_at),
-    auditStatement(env, "put", slug, actor, previous, current),
+    ).bind(host, slug, current.destination_url, current.status_code, current.enabled ? 1 : 0, current.updated_at),
+    auditStatement(env, "put", host, slug, actor, previous, current),
   ]);
   return json(current, previous ? 200 : 201);
 }
@@ -156,14 +178,18 @@ async function putRedirect(request: Request, env: Env, url: URL, slug: string, a
 function auditStatement(
   env: Env,
   action: AuditEntry["action"],
+  host: string,
   slug: string,
   actor: Actor,
   previous: RedirectRecord | null,
   current: RedirectRecord | null,
 ): D1PreparedStatement {
-  return env.DB.prepare("INSERT INTO audit (at, action, slug, actor, previous, current) VALUES (?, ?, ?, ?, ?, ?)").bind(
+  return env.DB.prepare(
+    "INSERT INTO audit (at, action, host, slug, actor, previous, current) VALUES (?, ?, ?, ?, ?, ?, ?)",
+  ).bind(
     new Date().toISOString(),
     action,
+    host,
     slug,
     actor.label,
     previous ? JSON.stringify(previous) : null,
@@ -175,20 +201,22 @@ async function listRedirects(env: Env): Promise<RedirectWithVisits[]> {
   const now = Date.now();
   const days = Array.from({ length: VISIT_DAYS }, (_, i) => dayOf(now - (VISIT_DAYS - 1 - i) * DAY_MS));
   const [redirects, totals, daily] = await env.DB.batch([
-    env.DB.prepare("SELECT * FROM redirects ORDER BY slug"),
-    env.DB.prepare("SELECT slug, SUM(count) AS total FROM visits GROUP BY slug"),
-    env.DB.prepare("SELECT slug, day, count FROM visits WHERE day >= ?").bind(days[0]),
+    env.DB.prepare("SELECT * FROM redirects ORDER BY host, slug"),
+    env.DB.prepare("SELECT host, slug, SUM(count) AS total FROM visits GROUP BY host, slug"),
+    env.DB.prepare("SELECT host, slug, day, count FROM visits WHERE day >= ?").bind(days[0]),
   ]);
 
-  const totalBySlug = new Map((totals.results as { slug: string; total: number }[]).map((row) => [row.slug, row.total]));
+  type Total = { host: string; slug: string; total: number };
+  type Daily = { host: string; slug: string; day: string; count: number };
+  const totalByLink = new Map((totals.results as Total[]).map((row) => [`${row.host} ${row.slug}`, row.total]));
   const countByDay = new Map(
-    (daily.results as { slug: string; day: string; count: number }[]).map((row) => [`${row.slug} ${row.day}`, row.count]),
+    (daily.results as Daily[]).map((row) => [`${row.host} ${row.slug} ${row.day}`, row.count]),
   );
   return (redirects.results as RedirectRow[]).map((row) => ({
     ...row,
     enabled: row.enabled === 1,
-    visits_total: totalBySlug.get(row.slug) ?? 0,
-    visits_daily: days.map((day) => countByDay.get(`${row.slug} ${day}`) ?? 0),
+    visits_total: totalByLink.get(`${row.host} ${row.slug}`) ?? 0,
+    visits_daily: days.map((day) => countByDay.get(`${row.host} ${row.slug} ${day}`) ?? 0),
   }));
 }
 

@@ -63,8 +63,16 @@ export async function call(
   return response;
 }
 
-export function put(slug: string, body: unknown, headers: Record<string, string> = AUTH): Promise<Response> {
-  return call(`/api/redirects/${slug}`, {
+export const HOST = "go.example";
+export const SECOND_HOST = "github.example";
+
+export function put(
+  slug: string,
+  body: unknown,
+  headers: Record<string, string> = AUTH,
+  host = HOST,
+): Promise<Response> {
+  return call(`/api/redirects/${host}/${slug}`, {
     method: "PUT",
     headers,
     body: typeof body === "string" ? body : JSON.stringify(body),

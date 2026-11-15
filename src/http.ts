@@ -1,6 +1,8 @@
 export interface Env {
   DB: D1Database;
   ALLOWED_HOSTS?: string;
+  /** Comma-separated hostnames served, each with its own links. The first carries the admin page and API. */
+  LINK_HOSTS?: string;
   /** Cloudflare Access team domain, e.g. `myteam.cloudflareaccess.com`. */
   ACCESS_TEAM_DOMAIN?: string;
   /** Application Audience (AUD) tag of the Access application protecting the admin paths. */

@@ -24,7 +24,7 @@ describe("parseAllowedHosts", () => {
 
 describe("validateDestination", () => {
   const hosts = DEFAULT_ALLOWED_HOSTS;
-  const OWN = "go.example";
+  const OWN = ["go.example", "github.example"];
 
   it("accepts and normalises an allowed https URL", () => {
     expect(validateDestination("https://GitHub.com/octocat?tab=repositories#top", hosts, OWN)).toEqual({
@@ -59,5 +59,6 @@ describe("validateDestination", () => {
   it("never accepts a link back to the proxy itself", () => {
     expect(validateDestination("https://go.example/other", ["*"], OWN).ok).toBe(false);
     expect(validateDestination("https://GO.example/other", ["go.example"], OWN).ok).toBe(false);
+    expect(validateDestination("https://github.example/", ["*"], OWN).ok).toBe(false);
   });
 });

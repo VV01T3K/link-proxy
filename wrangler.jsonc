@@ -6,10 +6,8 @@
   "workers_dev": false,
   "preview_urls": false,
   "routes": [
-    {
-      "pattern": "go.wsiwiec.com",
-      "custom_domain": true
-    }
+    { "pattern": "go.wsiwiec.com", "custom_domain": true },
+    { "pattern": "github.wsiwiec.com", "custom_domain": true }
   ],
   "d1_databases": [
     {
@@ -25,6 +23,9 @@
     "directory": "./public"
   },
   "vars": {
+    // Every hostname in "routes", each with its own set of links. The first one carries
+    // the admin page and API, and is the one Cloudflare Access protects.
+    "LINK_HOSTS": "go.wsiwiec.com,github.wsiwiec.com",
     // Which sites a redirect may point at. "*" allows any https site; to restrict it,
     // list exact hostnames separated by commas, e.g. "github.com,gist.github.com".
     "ALLOWED_HOSTS": "*",

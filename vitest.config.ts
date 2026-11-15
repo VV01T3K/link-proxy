@@ -11,6 +11,7 @@ export default defineConfig({
           ACCESS_AUD: "test-aud",
           // Tests run with a restricted allowlist; the any-site mode is tested explicitly.
           ALLOWED_HOSTS: "github.com,gist.github.com",
+          LINK_HOSTS: "go.example,github.example",
           TEST_MIGRATIONS: await readD1Migrations("./migrations"),
         },
       },

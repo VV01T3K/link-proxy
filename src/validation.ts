@@ -2,6 +2,8 @@ export const DEFAULT_ALLOWED_HOSTS = ["github.com", "gist.github.com"];
 export const RESERVED_SLUGS = new Set(["api", "healthz", "admin"]);
 /** Mapping for the bare domain. The underscore keeps it from colliding with a public slug. */
 export const ROOT_SLUG = "_root";
+/** Catch-all for a hostname: any path without its own link is appended to this mapping's address. */
+export const FALLBACK_SLUG = "_fallback";
 export const STATUS_CODES = [302, 307] as const;
 export type StatusCode = (typeof STATUS_CODES)[number];
 
@@ -14,9 +16,9 @@ export function isValidSlug(slug: string): boolean {
   return SLUG_PATTERN.test(slug) && !RESERVED_SLUGS.has(slug);
 }
 
-/** A slug the admin API will store: any public slug, plus the root mapping. */
+/** A slug the admin API will store: any public slug, plus the root and fallback mappings. */
 export function isManageableSlug(slug: string): boolean {
-  return slug === ROOT_SLUG || isValidSlug(slug);
+  return slug === ROOT_SLUG || slug === FALLBACK_SLUG || isValidSlug(slug);
 }
 
 export function isStatusCode(value: unknown): value is StatusCode {
@@ -35,10 +37,10 @@ export type DestinationResult = { ok: true; url: string } | { ok: false; error: 
 
 /**
  * Accepts only plain https URLs on an allowlisted host. An allowlist entry of
- * `*` accepts any host. The proxy's own hostname is always refused, which rules
- * out self-redirects and loops.
+ * `*` accepts any host. The proxy's own hostnames are always refused, which
+ * rules out self-redirects and loops.
  */
-export function validateDestination(raw: unknown, allowedHosts: string[], ownHost: string): DestinationResult {
+export function validateDestination(raw: unknown, allowedHosts: string[], ownHosts: string[]): DestinationResult {
   if (typeof raw !== "string" || raw.length === 0) {
     return { ok: false, error: "destination_url must be a non-empty string" };
   }
@@ -60,7 +62,7 @@ export function validateDestination(raw: unknown, allowedHosts: string[], ownHos
   if (url.port) {
     return { ok: false, error: "destination_url must not specify a port" };
   }
-  if (url.hostname === ownHost.toLowerCase()) {
+  if (ownHosts.some((host) => host.toLowerCase() === url.hostname)) {
     return { ok: false, error: "destination_url must not point back at this site" };
   }
   if (!allowedHosts.includes(ANY_HOST) && !allowedHosts.includes(url.hostname)) {
