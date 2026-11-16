@@ -15,19 +15,20 @@
   color-scheme: light;
 }
 
+/* Dark theme uses true black so OLED screens switch those pixels off. */
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #14171c;
-    --surface: #1d2128;
-    --border: #353b45;
-    --text: #e6e9ee;
-    --muted: #98a2b0;
+    --bg: #000000;
+    --surface: #000000;
+    --border: #2b2b2b;
+    --text: #e8e8e8;
+    --muted: #9a9a9a;
     --accent: #6ba6ff;
-    --accent-text: #0c1320;
+    --accent-text: #000000;
     --danger: #ff8279;
-    --ok-bg: #173a22;
+    --ok-bg: #0d2a15;
     --ok-text: #a9e5b7;
-    --err-bg: #4a1c18;
+    --err-bg: #3a1411;
     --err-text: #ffc2bc;
     --spark: #6ba6ff;
     color-scheme: dark;
@@ -46,7 +47,7 @@ body {
 }
 
 main {
-  max-width: 1100px;
+  max-width: 1240px;
   margin: 0 auto;
   padding: 24px 16px 96px;
 }
@@ -193,7 +194,24 @@ button.quiet {
 
 table {
   width: 100%;
+  /* Fixed column widths keep the hostname tables aligned with each other. */
+  table-layout: fixed;
+  min-width: 980px;
   border-collapse: collapse;
+}
+
+th:nth-child(1) { width: 136px; }
+th:nth-child(3) { width: 86px; }
+th:nth-child(4) { width: 46px; }
+th:nth-child(5) { width: 68px; }
+th:nth-child(6) { width: 74px; }
+th:nth-child(7) { width: 112px; }
+th:nth-child(8) { width: 108px; }
+th:nth-child(9) { width: 236px; }
+
+th:nth-child(5),
+th:nth-child(6) {
+  text-align: right;
 }
 
 th,
@@ -223,16 +241,30 @@ td.num {
 }
 
 td.link {
+  overflow-wrap: anywhere;
+}
+
+td.link .note {
+  display: block;
+}
+
+/* Save only appears once a destination has been edited. */
+td.actions button.primary:disabled {
+  display: none;
+}
+
+td.changed {
   white-space: nowrap;
+}
+
+td select {
+  padding-left: 8px;
+  padding-right: 2px;
 }
 
 td.link a {
   font-weight: 600;
   text-decoration: none;
-}
-
-td.dest {
-  min-width: 280px;
 }
 
 td.actions {
@@ -247,7 +279,7 @@ tr.off td.link a {
 
 svg.spark {
   display: block;
-  width: 120px;
+  width: 100%;
   height: 24px;
 }
 
@@ -374,4 +406,34 @@ ul.bars .num {
 ul.bars meter {
   width: 100%;
   height: 8px;
+}
+
+.recent {
+  margin-top: 18px;
+}
+
+ul.visits {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 280px;
+  overflow-y: auto;
+  font-size: 13px;
+}
+
+ul.visits li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+ul.visits li:last-child {
+  border-bottom: 0;
+}
+
+ul.visits time {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }

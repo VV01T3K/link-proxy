@@ -215,7 +215,74 @@ describe("breakdowns", () => {
       countries: [],
       referrers: [],
       paths: [],
+      recent: [],
     });
+  });
+});
+
+describe("recent visits", () => {
+  it("lists each visit by a person with its time, newest first", async () => {
+    await put("timeline", DESTINATION);
+    const started = Date.now();
+    await visit("/timeline", { ip: "198.51.100.21", country: "PL", referer: "https://www.linkedin.com/feed/" });
+    await visit("/timeline", { ip: "198.51.100.21", country: "PL" });
+    await visit("/timeline", { ip: "198.51.100.22", country: "DE" });
+    await visit("/timeline", { userAgent: "Slackbot-LinkExpanding 1.0" });
+
+    const { recent } = await stats("timeline");
+    expect(recent.map(({ country, referrer, new_visitor, path }) => ({ country, referrer, new_visitor, path }))).toEqual([
+      { country: "DE", referrer: "(direct)", new_visitor: true, path: null },
+      { country: "PL", referrer: "(direct)", new_visitor: false, path: null },
+      { country: "PL", referrer: "www.linkedin.com", new_visitor: true, path: null },
+    ]);
+    for (const entry of recent) {
+      const at = Date.parse(entry.at);
+      expect(at).toBeGreaterThanOrEqual(started - 1000);
+      expect(at).toBeLessThanOrEqual(Date.now() + 1000);
+    }
+  });
+
+  it("includes the path for visits passed through a fallback", async () => {
+    await put("_fallback", DESTINATION, AUTH, SECOND_HOST);
+    await visit("/timeline-repo/pulls", {}, `https://${SECOND_HOST}`);
+    const { recent } = await stats("_fallback", SECOND_HOST);
+    expect(recent[0].path).toBe("/timeline-repo/pulls");
+  });
+
+  it("keeps only the 50 most recent visits in the response", async () => {
+    await put("busy", DESTINATION);
+    const insert = env.DB.prepare(
+      "INSERT INTO visit_log (host, slug, at, country, referrer, path, new_visitor) VALUES (?, 'busy', ?, 'PL', '(direct)', NULL, 0)",
+    );
+    await env.DB.batch(
+      Array.from({ length: 60 }, (_, i) => insert.bind(HOST, new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString())),
+    );
+    const { recent } = await stats("busy");
+    expect(recent).toHaveLength(50);
+    expect(recent[0].at).toBe("2026-01-01T00:59:00.000Z");
+  });
+
+  it("drops log entries past the retention period on the scheduled cleanup", async () => {
+    await put("old-log", DESTINATION);
+    await visit("/old-log");
+    await env.DB.prepare(
+      "INSERT INTO visit_log (host, slug, at, country, referrer, path, new_visitor) VALUES (?, 'old-log', '2020-01-01T00:00:00.000Z', 'PL', '(direct)', NULL, 1)",
+    )
+      .bind(HOST)
+      .run();
+    await worker.scheduled(createScheduledController(), env);
+    const { recent } = await stats("old-log");
+    expect(recent).toHaveLength(1);
+    expect(recent[0].at.startsWith("2020")).toBe(false);
+  });
+
+  it("stores nothing that identifies the visitor", async () => {
+    await put("log-privacy", DESTINATION);
+    await visit("/log-privacy", { ip: "198.51.100.88", referer: "https://example.org/private/page?user=42" });
+    const dump = JSON.stringify((await env.DB.prepare("SELECT * FROM visit_log WHERE slug = 'log-privacy'").all()).results);
+    expect(dump).not.toContain("198.51.100.88");
+    expect(dump).not.toContain("user=42");
+    expect(dump).not.toContain("Mozilla");
   });
 });
 

@@ -10,6 +10,18 @@ export interface LinkStats {
   countries: Breakdown[];
   referrers: Breakdown[];
   paths: Breakdown[];
+  /** The most recent visits by people, newest first. */
+  recent: RecentVisit[];
+}
+
+export interface RecentVisit {
+  at: string;
+  country: string | null;
+  referrer: string;
+  /** The path passed through, for fallback links. */
+  path: string | null;
+  /** Whether this was the visitor's first visit to the link that day. */
+  new_visitor: boolean;
 }
 
 export interface Breakdown {
@@ -19,7 +31,8 @@ export interface Breakdown {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const STATS_DAYS = 30;
-const BREAKDOWN_RETENTION_DAYS = 90;
+const DETAIL_RETENTION_DAYS = 90;
+const RECENT_VISITS = 50;
 const TOP_N = 10;
 const MAX_VALUE_LENGTH = 120;
 const DIRECT = "(direct)";
@@ -42,7 +55,8 @@ export function dayOf(timestamp: number): string {
  */
 export async function recordVisit(env: Env, request: Request, site: Site, slug: string, path: string): Promise<void> {
   const host = site.host;
-  const day = dayOf(Date.now());
+  const now = Date.now();
+  const day = dayOf(now);
   const userAgent = request.headers.get("User-Agent");
 
   if (isBot(userAgent)) {
@@ -55,6 +69,9 @@ export async function recordVisit(env: Env, request: Request, site: Site, slug: 
     return;
   }
 
+  const referrer = referrerOf(request, site);
+  const country = countryOf(request);
+  const passedPath = slug === FALLBACK_SLUG && path !== "" ? path.slice(0, MAX_VALUE_LENGTH) : null;
   const dimension = env.DB.prepare(
     `INSERT INTO visit_dims (host, slug, day, kind, value, count) VALUES (?, ?, ?, ?, ?, 1)
      ON CONFLICT (host, slug, day, kind, value) DO UPDATE SET count = count + 1`,
@@ -71,29 +88,39 @@ export async function recordVisit(env: Env, request: Request, site: Site, slug: 
       day,
       await visitorHash(env, day, request, userAgent ?? ""),
     ),
-    dimension.bind(host, slug, day, "referrer", referrerOf(request, site)),
+    dimension.bind(host, slug, day, "referrer", referrer),
   ];
-  const country = countryOf(request);
   if (country) statements.push(dimension.bind(host, slug, day, "country", country));
-  if (slug === FALLBACK_SLUG && path !== "") {
-    statements.push(dimension.bind(host, slug, day, "path", path.slice(0, MAX_VALUE_LENGTH)));
-  }
+  if (passedPath) statements.push(dimension.bind(host, slug, day, "path", passedPath));
 
   const results = await env.DB.batch(statements);
-  if (results[1].results.length > 0) {
-    await env.DB.prepare("UPDATE visits SET uniques = uniques + 1 WHERE host = ? AND slug = ? AND day = ?")
-      .bind(host, slug, day)
-      .run();
+  const isNewVisitor = results[1].results.length > 0;
+
+  const followUp = [
+    env.DB.prepare(
+      "INSERT INTO visit_log (host, slug, at, country, referrer, path, new_visitor) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    ).bind(host, slug, new Date(now).toISOString(), country, referrer, passedPath, isNewVisitor ? 1 : 0),
+  ];
+  if (isNewVisitor) {
+    followUp.push(
+      env.DB.prepare("UPDATE visits SET uniques = uniques + 1 WHERE host = ? AND slug = ? AND day = ?").bind(
+        host,
+        slug,
+        day,
+      ),
+    );
   }
+  await env.DB.batch(followUp);
 }
 
-/** Removes visitor fingerprints and salts from past days, and breakdowns past their retention. */
+/** Removes visitor fingerprints and salts from past days, and breakdowns and the visit log past their retention. */
 export async function purgeOldVisitData(env: Env, now = Date.now()): Promise<void> {
   const today = dayOf(now);
   await env.DB.batch([
     env.DB.prepare("DELETE FROM visitors WHERE day < ?").bind(today),
     env.DB.prepare("DELETE FROM salts WHERE day < ?").bind(today),
-    env.DB.prepare("DELETE FROM visit_dims WHERE day < ?").bind(dayOf(now - BREAKDOWN_RETENTION_DAYS * DAY_MS)),
+    env.DB.prepare("DELETE FROM visit_dims WHERE day < ?").bind(dayOf(now - DETAIL_RETENTION_DAYS * DAY_MS)),
+    env.DB.prepare("DELETE FROM visit_log WHERE at < ?").bind(new Date(now - DETAIL_RETENTION_DAYS * DAY_MS).toISOString()),
   ]);
 }
 
@@ -106,7 +133,7 @@ export async function handleStatsApi(request: Request, env: Env, site: Site, pat
   if (!site.hosts.includes(host) || !isManageableSlug(slug)) return json({ error: "Not found" }, 404);
 
   const since = dayOf(Date.now() - (STATS_DAYS - 1) * DAY_MS);
-  const [totals, dims] = await env.DB.batch([
+  const [totals, dims, log] = await env.DB.batch([
     env.DB.prepare(
       `SELECT COALESCE(SUM(count), 0) AS visits, COALESCE(SUM(uniques), 0) AS uniques, COALESCE(SUM(bots), 0) AS bots
        FROM visits WHERE host = ? AND slug = ? AND day >= ?`,
@@ -115,6 +142,9 @@ export async function handleStatsApi(request: Request, env: Env, site: Site, pat
       `SELECT kind, value, SUM(count) AS count FROM visit_dims
        WHERE host = ? AND slug = ? AND day >= ? GROUP BY kind, value ORDER BY count DESC, value`,
     ).bind(host, slug, since),
+    env.DB.prepare(
+      "SELECT at, country, referrer, path, new_visitor FROM visit_log WHERE host = ? AND slug = ? ORDER BY id DESC LIMIT ?",
+    ).bind(host, slug, RECENT_VISITS),
   ]);
 
   const rows = dims.results as { kind: string; value: string; count: number }[];
@@ -130,6 +160,10 @@ export async function handleStatsApi(request: Request, env: Env, site: Site, pat
     countries: top("country"),
     referrers: top("referrer"),
     paths: top("path"),
+    recent: (log.results as (Omit<RecentVisit, "new_visitor"> & { new_visitor: number })[]).map((row) => ({
+      ...row,
+      new_visitor: row.new_visitor === 1,
+    })),
   };
   return json(stats);
 }

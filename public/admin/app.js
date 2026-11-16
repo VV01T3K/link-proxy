@@ -115,9 +115,17 @@ function publicUrl(item) {
   return origin + (item.slug === ROOT_SLUG || item.slug === FALLBACK_SLUG ? "/" : `/${item.slug}`);
 }
 const when = (iso) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+const whenShort = (iso) =>
+  new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const whenExact = (iso) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
 
 function redirectRow(record, reload) {
-  const destination = h("input", { type: "url", value: record.destination_url, "aria-label": "Destination" });
+  const destination = h("input", {
+    type: "url",
+    value: record.destination_url,
+    title: record.destination_url,
+    "aria-label": "Destination",
+  });
   const status = h(
     "select",
     { "aria-label": "Redirect type" },
@@ -178,8 +186,8 @@ function redirectRow(record, reload) {
       "td",
       { className: "link" },
       h("a", { href: url, target: "_blank", rel: "noreferrer" }, publicPath(record.slug)),
-      record.slug === ROOT_SLUG && h("span", { className: "muted small" }, " (bare domain)"),
-      record.slug === FALLBACK_SLUG && h("span", { className: "muted small" }, " (everything else)"),
+      record.slug === ROOT_SLUG && h("span", { className: "muted small note" }, "bare domain"),
+      record.slug === FALLBACK_SLUG && h("span", { className: "muted small note" }, "everything else"),
     ),
     h("td", { className: "dest" }, destination),
     h("td", {}, status),
@@ -187,7 +195,7 @@ function redirectRow(record, reload) {
     h("td", { className: "num" }, record.visits_total.toLocaleString()),
     h("td", { className: "num" }, record.uniques_total.toLocaleString()),
     h("td", {}, sparkline(record.visits_daily)),
-    h("td", { className: "muted small" }, when(record.updated_at)),
+    h("td", { className: "muted small changed", title: when(record.updated_at) }, whenShort(record.updated_at)),
     h(
       "td",
       { className: "actions" },
@@ -252,17 +260,50 @@ function breakdown(title, rows, empty) {
   );
 }
 
+const regionNames = new Intl.DisplayNames(undefined, { type: "region" });
+function countryLabel(code) {
+  if (!code) return "unknown country";
+  try {
+    return regionNames.of(code) ?? code;
+  } catch {
+    // Not a region code the browser knows; show it as stored.
+    return code;
+  }
+}
+
+function recentVisits(record, visits) {
+  return h(
+    "div",
+    { className: "breakdown recent" },
+    h("h3", {}, `Recent visits (latest ${visits.length})`),
+    visits.length === 0
+      ? h("p", { className: "muted small" }, "No visits yet.")
+      : h(
+          "ul",
+          { className: "visits" },
+          visits.map((visit) =>
+            h(
+              "li",
+              {},
+              h("time", { dateTime: visit.at }, whenExact(visit.at)),
+              h(
+                "span",
+                { className: "muted" },
+                [
+                  countryLabel(visit.country),
+                  visit.referrer === "(direct)" ? "opened directly" : `from ${visit.referrer}`,
+                  visit.new_visitor ? "first visit that day" : "repeat visit that day",
+                ].join(" · "),
+              ),
+              record.slug === FALLBACK_SLUG && visit.path && h("code", {}, visit.path),
+            ),
+          ),
+        ),
+  );
+}
+
 function statsPanel(record, stats) {
-  const countryName = new Intl.DisplayNames(undefined, { type: "region" });
-  const countries = stats.countries.map((row) => {
-    let name = row.value;
-    try {
-      name = countryName.of(row.value) ?? row.value;
-    } catch {
-      // Not a region code the browser knows; show it as stored.
-    }
-    return { value: name, count: row.count };
-  });
+  const countries = stats.countries.map((row) => ({ value: countryLabel(row.value), count: row.count }));
   return h(
     "div",
     { className: "stats" },
@@ -283,6 +324,7 @@ function statsPanel(record, stats) {
       breakdown("Referring sites", stats.referrers, "No visits yet."),
       record.slug === FALLBACK_SLUG && breakdown("Paths passed through", stats.paths, "No paths yet."),
     ),
+    recentVisits(record, stats.recent),
   );
 }
 

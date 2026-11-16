@@ -25,9 +25,10 @@ Each link shows its visits, unique visitors and a bar per day for the last 30 da
 
 - **Visits** are clicks by people. Requests from crawlers, link-preview fetchers (Slack, Discord, WhatsApp and similar), uptime monitors and scripted clients still get redirected but are tallied separately as bots. `HEAD` requests are not counted at all.
 - **Unique visitors** are counted per link per day and summed, so someone who clicks on two different days counts twice.
+- **Recent visits** lists the latest 50 visits by people with the exact time, country, referring site and whether it was that visitor's first visit to the link that day. It shows when a link was opened, not by whom; to tell people apart, give each of them a link of their own.
 - **Countries** come from Cloudflare. **Referring sites** are stored as a hostname only, never the full address.
 
-What is stored about a visitor: nothing that identifies them. To tell whether a visitor was already counted today, the Worker computes a one-way fingerprint from the IP address, the browser identity and a random salt that changes every day. The IP address itself is never written. A scheduled job runs daily and deletes fingerprints and salts from past days, after which they cannot be linked to a person or to another day. Country, referrer and path breakdowns are kept for 90 days; visit and unique totals are kept indefinitely.
+What is stored about a visitor: nothing that identifies them. To tell whether a visitor was already counted today, the Worker computes a one-way fingerprint from the IP address, the browser identity and a random salt that changes every day. The IP address itself is never written. A scheduled job runs daily and deletes fingerprints and salts from past days, after which they cannot be linked to a person or to another day. Each visit's time, country and referring hostname are logged without anything that identifies the visitor. Country, referrer and path breakdowns and the visit log are kept for 90 days; visit and unique totals are kept indefinitely.
 
 Clicks recorded before this feature was deployed have no unique-visitor or breakdown data.
 
