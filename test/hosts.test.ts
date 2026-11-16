@@ -135,6 +135,50 @@ describe("fallback pass-through", () => {
     }
   });
 
+  it.each([
+    "/.git/config",
+    "/.env",
+    "/.svn/entries",
+    "/repo/.hidden",
+    "/favicon.ico",
+    "/manifest.json",
+    "/opensearch.xml",
+    "/js/twint_ch.js",
+    "/assets/js/auth.js",
+    "/css/support_parent.css",
+    "/wp-login.php",
+    "/backup.ZIP",
+    "/terraform.tfstate.backup",
+    "/settings.py",
+    "/_profiler/phpinfo",
+    "/v2/_catalog",
+  ])("refuses the probe or background request %s without counting it", async (path) => {
+    await withFallback();
+    const before = (await listed(SECOND_HOST, "_fallback"))?.visits_total ?? 0;
+    expect((await visit(path)).status).toBe(404);
+    expect((await listed(SECOND_HOST, "_fallback"))?.visits_total).toBe(before);
+  });
+
+  it.each([
+    ["/link-proxy", "https://github.com/octocat/link-proxy"],
+    ["/coPi.md", "https://github.com/octocat/coPi.md"],
+    ["/Action.com-Prestashop", "https://github.com/octocat/Action.com-Prestashop"],
+    ["/link-proxy/issues/12", "https://github.com/octocat/link-proxy/issues/12"],
+    ["/link-proxy/blob/main/src/index.ts", "https://github.com/octocat/link-proxy/blob/main/src/index.ts"],
+    ["/link-proxy/blob/main/.gitignore", "https://github.com/octocat/link-proxy/blob/main/.gitignore"],
+    ["/link-proxy/tree/main/.github/workflows", "https://github.com/octocat/link-proxy/tree/main/.github/workflows"],
+    ["/link-proxy/raw/main/package.json", "https://github.com/octocat/link-proxy/raw/main/package.json"],
+  ])("still passes the page %s through", async (path, expected) => {
+    await withFallback();
+    expect((await visit(path)).headers.get("Location")).toBe(expected);
+  });
+
+  it("lets a named link use a name the fallback would refuse", async () => {
+    await withFallback();
+    await put("readme", { destination_url: "https://github.com/octocat/readme.txt" }, AUTH, SECOND_HOST);
+    expect((await visit("/readme")).status).toBe(302);
+  });
+
   it("counts passed-through visits under the fallback", async () => {
     await withFallback();
     const before = (await listed(SECOND_HOST, "_fallback"))?.visits_total ?? 0;

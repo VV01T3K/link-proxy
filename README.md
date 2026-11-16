@@ -12,6 +12,7 @@ It serves several hostnames, each with its own set of links: `go.wsiwiec.com` fo
 - Slugs are 1–64 lowercase letters, digits and inner hyphens. `api`, `admin` and `healthz` are reserved. Lookups ignore case and a trailing slash.
 - The special slug `_root` is the mapping for a bare hostname (`https://go.wsiwiec.com/`).
 - The special slug `_fallback` catches every path on its hostname that has no link of its own and appends that path to its destination. With `_fallback` on `github.wsiwiec.com` set to `https://github.com/VV01T3K`, `github.wsiwiec.com/link-proxy/issues` goes to `https://github.com/VV01T3K/link-proxy/issues`. A named link always wins, a paused link stays paused, and the bare hostname goes to the fallback address when it has no `_root`.
+- A fallback refuses paths that are not pages: anything with a part starting with a dot or underscore (`/.git/config`, `/_profiler`) or ending in an asset, script or config extension (`/favicon.ico`, `/js/app.js`). These come from vulnerability scanners and from browsers on their own, so they get a 404 and are not counted. File views such as `/repo/blob/main/.gitignore` still pass. If a real destination is refused, give it a named link.
 - Without a `_root` or `_fallback`, anything undefined returns 404.
 - Destinations can be any `https` URL, except links back to the proxy itself. To restrict them, set `ALLOWED_HOSTS` in `wrangler.jsonc` to a comma-separated list of exact hostnames, e.g. `github.com,gist.github.com`.
 - The incoming query string is never forwarded to the destination.

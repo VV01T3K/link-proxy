@@ -1,4 +1,5 @@
 import { authenticate, unauthorized } from "./auth";
+import { isPassThroughPath } from "./fallback";
 import { type Site, resolveSite } from "./hosts";
 import { type Env, json, methodNotAllowed, text } from "./http";
 import { getRedirect, handleRedirectsApi } from "./redirects";
@@ -105,6 +106,8 @@ async function findTarget(env: Env, host: string, path: string): Promise<Target 
 
   const firstSegment = path.split("/")[1]?.toLowerCase() ?? "";
   if (RESERVED_SLUGS.has(firstSegment) || firstSegment === ROOT_SLUG || firstSegment === FALLBACK_SLUG) return null;
+
+  if (!isPassThroughPath(path)) return null;
 
   const fallback = await getRedirect(env, host, FALLBACK_SLUG);
   if (!fallback?.enabled) return null;
