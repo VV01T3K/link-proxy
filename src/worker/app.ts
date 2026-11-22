@@ -98,7 +98,7 @@ export const makeApp = (env: Env): App => {
   const appServices = services(env);
   const { handler } = HttpRouter.toWebHandler(
     Routes.pipe(Layer.provide(appServices), Layer.provide(HttpServer.layerServices)),
-    { memoMap, disableLogger: true },
+    { memoMap, disableLogger: true, routerConfig: { ignoreTrailingSlash: true } },
   );
   const runtime = ManagedRuntime.make(appServices, { memoMap });
   return {

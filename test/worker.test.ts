@@ -215,6 +215,11 @@ describe("redirects API", () => {
     expect(entries.find((entry) => entry.slug === "legacy")?.current?.host).toBe("go.example");
   });
 
+  it("accepts API paths with a trailing slash", async () => {
+    expect((await call("/api/me/", { headers: AUTH })).status).toBe(200);
+    expect((await call("/api/redirects/", { headers: AUTH })).status).toBe(200);
+  });
+
   it("validates the audit limit", async () => {
     expect((await call("/api/audit?limit=0", { headers: AUTH })).status).toBe(400);
     expect((await call("/api/audit?limit=abc", { headers: AUTH })).status).toBe(400);
