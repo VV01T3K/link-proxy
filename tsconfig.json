@@ -1,14 +1,35 @@
 {
   "compilerOptions": {
     "target": "es2022",
-    "module": "es2022",
+    "module": "preserve",
     "moduleResolution": "bundler",
-    "lib": ["es2022"],
-    "types": ["./worker-configuration.d.ts", "@cloudflare/vitest-plugin/types"],
+    "lib": [
+      "es2023",
+      "dom",
+      "dom.iterable"
+    ],
+    "types": [
+      "bun",
+      "vite/client"
+    ],
     "strict": true,
     "noEmit": true,
     "isolatedModules": true,
-    "skipLibCheck": true
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "exactOptionalPropertyTypes": false,
+    "noUnusedLocals": true,
+    "skipLibCheck": true,
+    "plugins": [
+      {
+        "name": "@effect/language-service"
+      }
+    ]
   },
-  "include": ["src", "test", "worker-configuration.d.ts"]
+  "include": [
+    "src",
+    "alchemy.run.ts",
+    "vite.config.ts",
+    "vitest.config.ts"
+  ]
 }

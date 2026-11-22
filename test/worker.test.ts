@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { AuditEntry, RedirectRecord, RedirectWithVisits } from "../src/index";
+import type { AuditEntry, RedirectRecord, RedirectWithVisits } from "../src/shared/domain.ts";
 import { ADMIN_EMAIL, AUTH, call, env, put } from "./helpers";
 
 async function listed(slug: string): Promise<RedirectWithVisits | undefined> {

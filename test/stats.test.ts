@@ -1,7 +1,9 @@
 import { createScheduledController } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import worker, { type LinkStats, type RedirectWithVisits } from "../src/index";
-import { isBot } from "../src/stats";
+import worker from "../src/worker/index.ts";
+import type { LinkStats, RedirectWithVisits } from "../src/shared/domain.ts";
+import { Option } from "effect";
+import { isBot } from "../src/worker/visits.ts";
 import { AUTH, BROWSER, HOST, SECOND_HOST, call, env, put } from "./helpers";
 
 const DESTINATION = { destination_url: "https://github.com/octocat" };
@@ -47,11 +49,11 @@ describe("isBot", () => {
     "UptimeRobot/2.0",
     "",
   ])("treats %j as a bot", (userAgent) => {
-    expect(isBot(userAgent)).toBe(true);
+    expect(isBot(Option.some(userAgent))).toBe(true);
   });
 
   it("treats a missing User-Agent as a bot", () => {
-    expect(isBot(null)).toBe(true);
+    expect(isBot(Option.none())).toBe(true);
   });
 
   it.each([
@@ -60,7 +62,7 @@ describe("isBot", () => {
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:130.0) Gecko/20100101 Firefox/130.0",
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
   ])("treats %j as a person", (userAgent) => {
-    expect(isBot(userAgent)).toBe(false);
+    expect(isBot(Option.some(userAgent))).toBe(false);
   });
 });
 

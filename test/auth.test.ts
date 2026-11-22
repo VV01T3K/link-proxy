@@ -1,7 +1,19 @@
-import { SignJWT, generateKeyPair } from "jose";
 import { describe, expect, it } from "vitest";
-import type { AuditEntry } from "../src/index";
-import { ADMIN_EMAIL, AUD, AUTH, ORIGIN, TEAM, accessToken, call, env, put, withToken } from "./helpers";
+import type { AuditEntry } from "../src/shared/domain.ts";
+import {
+  ADMIN_EMAIL,
+  AUD,
+  AUTH,
+  ORIGIN,
+  TEAM,
+  accessToken,
+  call,
+  env,
+  generateSecretKey,
+  generateSigningKey,
+  put,
+  withToken,
+} from "./helpers";
 
 const DESTINATION = { destination_url: "https://github.com/octocat" };
 
@@ -13,6 +25,7 @@ describe("Cloudflare Access tokens", () => {
   it("accepts a valid token and reports who is signed in", async () => {
     const res = await call("/api/me", { headers: AUTH });
     expect(res.status).toBe(200);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
     expect(await res.json()).toEqual({ user: ADMIN_EMAIL, hosts: ["go.example", "github.example"] });
   });
 
@@ -24,11 +37,11 @@ describe("Cloudflare Access tokens", () => {
   it("rejects a token for another application, team or time", async () => {
     expect(await statusWith(withToken(await accessToken(undefined, { audience: "other-app" })))).toBe(401);
     expect(await statusWith(withToken(await accessToken(undefined, { issuer: "https://evil.cloudflareaccess.com" })))).toBe(401);
-    expect(await statusWith(withToken(await accessToken(undefined, { expiresIn: "-1m" })))).toBe(401);
+    expect(await statusWith(withToken(await accessToken(undefined, { expiresInSeconds: -60 })))).toBe(401);
   });
 
   it("rejects a token signed by someone else's key", async () => {
-    const stranger = await generateKeyPair("RS256");
+    const stranger = await generateSigningKey();
     expect(await statusWith(withToken(await accessToken(undefined, { key: stranger.privateKey })))).toBe(401);
   });
 
@@ -36,9 +49,7 @@ describe("Cloudflare Access tokens", () => {
     const encode = (value: object) => btoa(JSON.stringify(value)).replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
     const claims = { email: ADMIN_EMAIL, iss: `https://${TEAM}`, aud: AUD, exp: Math.floor(Date.now() / 1000) + 600 };
     const unsigned = `${encode({ alg: "none", kid: "test-key" })}.${encode(claims)}.`;
-    const symmetric = await new SignJWT(claims)
-      .setProtectedHeader({ alg: "HS256", kid: "test-key" })
-      .sign(new TextEncoder().encode("a-secret-the-attacker-chose-themselves"));
+    const symmetric = await accessToken({ email: ADMIN_EMAIL }, { key: await generateSecretKey() });
     for (const token of [unsigned, symmetric, "not-a-token", ""]) {
       expect(await statusWith(withToken(token)), token.slice(0, 24)).toBe(401);
     }

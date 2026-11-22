@@ -1,24 +1,37 @@
 {
   "name": "link-proxy",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev --local-upstream localhost:8787 --upstream-protocol http",
-    "migrate:local": "wrangler d1 migrations apply link-proxy --local",
-    "migrate": "wrangler d1 migrations apply link-proxy --remote",
-    "deploy": "wrangler deploy",
-    "types": "wrangler types",
-    "typecheck": "tsc --noEmit",
-    "test": "vitest run"
-  },
-  "devDependencies": {
-    "@cloudflare/vitest-plugin": "^1.8.1",
-    "typescript": "^7.0.2",
-    "vitest": "^5.1.0",
-    "wrangler": "^4.161.0"
+    "dev": "alchemy dev",
+    "deploy": "alchemy deploy --stage prod",
+    "plan": "alchemy plan --stage prod",
+    "build": "vite build",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p test"
   },
   "dependencies": {
-    "jose": "^6.2.17"
+    "@effect/platform-browser": "4.1.5",
+    "@effect/sql-d1": "4.1.5",
+    "effect": "4.1.5",
+    "foldkit": "0.171.0"
+  },
+  "devDependencies": {
+    "@alchemy.run/cloudflare": "2.0.0-beta.87",
+    "@alchemy.run/frontend-frameworks": "2.0.0-beta.87",
+    "@cloudflare/vitest-plugin": "^1.9.0",
+    "@cloudflare/workers-types": "^5.20261121.1",
+    "@effect/language-service": "^0.87.5",
+    "@effect/platform-bun": "4.1.5",
+    "@effect/platform-node": "4.1.5",
+    "@effect/vitest": "4.1.5",
+    "@foldkit/vite-plugin": "^0.29.1",
+    "@types/bun": "latest",
+    "alchemy": "2.0.0-beta.87",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.8",
+    "vitest": "^5.1.0",
+    "wrangler": "^4.161.0"
   }
 }

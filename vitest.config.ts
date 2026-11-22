@@ -1,11 +1,14 @@
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 
+// The Worker runs in workerd with a local D1 database, as it does in production.
 export default defineConfig({
   plugins: [
     cloudflareTest(async () => ({
-      wrangler: { configPath: "./wrangler.jsonc" },
+      main: "./src/worker/index.ts",
       miniflare: {
+        compatibilityDate: "2026-11-01",
+        d1Databases: ["DB"],
         bindings: {
           ACCESS_TEAM_DOMAIN: "test.cloudflareaccess.com",
           ACCESS_AUD: "test-aud",
@@ -17,5 +20,5 @@ export default defineConfig({
       },
     })),
   ],
-  test: { setupFiles: ["./test/apply-migrations.ts"] },
+  test: { include: ["test/**/*.test.ts"], setupFiles: ["./test/apply-migrations.ts"] },
 });

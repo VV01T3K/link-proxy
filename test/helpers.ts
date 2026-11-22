@@ -1,8 +1,10 @@
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env as testEnv } from "cloudflare:workers";
-import { type JWTPayload, SignJWT, exportJWK, generateKeyPair } from "jose";
+import { Effect, Layer, Redacted, Schema } from "effect";
+import { Mac, SecureRandom, Signature } from "effect/crypto";
+import { Jwk, Jwt } from "effect/jose";
 import { vi } from "vitest";
-import worker, { type Env } from "../src/index";
+import worker, { type Env } from "../src/worker/index.ts";
 
 export const env = testEnv as unknown as Env;
 export const ORIGIN = "https://go.example";
@@ -12,32 +14,75 @@ export const ADMIN_EMAIL = "admin@example.com";
 const KEY_ID = "test-key";
 export const BROWSER = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
 
+const CryptoLive = Layer.mergeAll(Signature.layerWebCrypto, Mac.layerWebCrypto).pipe(
+  Layer.provideMerge(SecureRandom.layerWebCrypto),
+);
+
+/** Runs an Effect the tests need, with Web Crypto available. */
+export const run = <A, E>(
+  effect: Effect.Effect<A, E, Signature.Signature | Mac.Mac | SecureRandom.SecureRandom>,
+): Promise<A> => Effect.runPromise(Effect.provide(effect, CryptoLive));
+
+/** A fresh RS256 key pair, as Access would sign with. */
+export const generateSigningKey = (kid = KEY_ID) =>
+  run(
+    Effect.gen(function* () {
+      const pair = yield* Jwk.generateKeyPair({ algorithm: "RS256", kid });
+      return { publicJwk: pair.publicKey, privateKey: yield* Jwk.importPrivate(pair.privateKey, "RS256") };
+    }),
+  );
+
 // Stand in for Cloudflare Access: one signing key, published at the team's certs URL.
-const accessKey = await generateKeyPair("RS256", { extractable: true });
-const publicJwk = { ...(await exportJWK(accessKey.publicKey)), kid: KEY_ID, alg: "RS256", use: "sig" };
+const accessKey = await generateSigningKey();
 
 vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
   const url = input instanceof Request ? input.url : String(input);
-  if (url === `https://${TEAM}/cdn-cgi/access/certs`) return Response.json({ keys: [publicJwk] });
+  if (url === `https://${TEAM}/cdn-cgi/access/certs`) return Response.json({ keys: [accessKey.publicJwk] });
   throw new Error(`unexpected outbound fetch: ${url}`);
+});
+
+export const TestClaims = Schema.Struct({
+  email: Schema.optionalKey(Schema.String),
+  common_name: Schema.optionalKey(Schema.String),
+  sub: Schema.optionalKey(Schema.String),
+  iss: Schema.String,
+  aud: Schema.String,
+  iat: Schema.Number,
+  exp: Schema.Number,
 });
 
 interface TokenOptions {
   issuer?: string;
   audience?: string;
-  expiresIn?: string;
-  key?: CryptoKey;
+  /** How long the token stays valid, in seconds; negative for one that has already expired. */
+  expiresInSeconds?: number;
+  key?: Jwk.SigningKey;
 }
 
+/** A key Access does not know: an HMAC secret, as an attacker could choose themselves. */
+export const generateSecretKey = () =>
+  run(Effect.flatMap(Jwk.generateSecret("HS256", { kid: KEY_ID }), (secret) => Jwk.importSecret(secret, "HS256")));
+
 /** Signs an Access-style token. Defaults produce one the Worker accepts. */
-export function accessToken(claims: JWTPayload = { email: ADMIN_EMAIL }, options: TokenOptions = {}): Promise<string> {
-  return new SignJWT(claims)
-    .setProtectedHeader({ alg: "RS256", kid: KEY_ID })
-    .setIssuer(options.issuer ?? `https://${TEAM}`)
-    .setAudience(options.audience ?? AUD)
-    .setIssuedAt()
-    .setExpirationTime(options.expiresIn ?? "1h")
-    .sign(options.key ?? accessKey.privateKey);
+export function accessToken(
+  claims: { email?: string; common_name?: string; sub?: string } = { email: ADMIN_EMAIL },
+  options: TokenOptions = {},
+): Promise<string> {
+  const now = Math.floor(Date.now() / 1000);
+  return run(
+    Jwt.sign(
+      TestClaims,
+      {
+        ...claims,
+        iss: options.issuer ?? `https://${TEAM}`,
+        aud: options.audience ?? AUD,
+        iat: now,
+        exp: now + (options.expiresInSeconds ?? 3600),
+      },
+      options.key ?? accessKey.privateKey,
+      { kid: KEY_ID },
+    ).pipe(Effect.map(Redacted.value)),
+  );
 }
 
 export function withToken(token: string): Record<string, string> {
@@ -59,12 +104,12 @@ export async function call(
   const headers = new Headers(init?.headers);
   if (!headers.has("User-Agent")) headers.set("User-Agent", BROWSER);
   const response = await worker.fetch(
-    new Request<unknown, IncomingRequestCfProperties>(origin + path, { ...init, headers }),
+    new Request<unknown, IncomingRequestCfProperties>(origin + path, { ...init, headers }) as unknown as globalThis.Request,
     withEnv,
     ctx,
   );
   await waitOnExecutionContext(ctx);
-  return response;
+  return response as unknown as Response;
 }
 
 export const HOST = "go.example";

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { AuditEntry, RedirectWithVisits } from "../src/index";
+import type { AuditEntry, RedirectWithVisits } from "../src/shared/domain.ts";
 import { AUTH, HOST, SECOND_HOST, call, env, put } from "./helpers";
 
 const SECOND = `https://${SECOND_HOST}`;

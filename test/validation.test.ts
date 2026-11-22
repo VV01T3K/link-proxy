@@ -1,5 +1,8 @@
+import { Result } from "effect";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_ALLOWED_HOSTS, isValidSlug, parseAllowedHosts, validateDestination } from "../src/validation";
+import { isValidSlug } from "../src/shared/domain.ts";
+import { DEFAULT_ALLOWED_HOSTS, parseAllowedHosts } from "../src/worker/env.ts";
+import { validateDestination } from "../src/worker/validation.ts";
 
 describe("isValidSlug", () => {
   it.each(["a", "portfolio", "my-repo", "a1", "x".repeat(64)])("accepts %s", (slug) => {
@@ -27,10 +30,9 @@ describe("validateDestination", () => {
   const OWN = ["go.example", "github.example"];
 
   it("accepts and normalises an allowed https URL", () => {
-    expect(validateDestination("https://GitHub.com/octocat?tab=repositories#top", hosts, OWN)).toEqual({
-      ok: true,
-      url: "https://github.com/octocat?tab=repositories#top",
-    });
+    expect(validateDestination("https://GitHub.com/octocat?tab=repositories#top", hosts, OWN)).toEqual(
+      Result.succeed("https://github.com/octocat?tab=repositories#top"),
+    );
   });
 
   it.each([
@@ -47,18 +49,18 @@ describe("validateDestination", () => {
     ["non-string", 42],
     ["too long", "https://github.com/" + "a".repeat(2048)],
   ])("rejects %s", (_name, input) => {
-    expect(validateDestination(input, hosts, OWN).ok).toBe(false);
+    expect(Result.isFailure(validateDestination(input, hosts, OWN))).toBe(true);
   });
 
   it("accepts any https host when the allowlist contains *", () => {
-    expect(validateDestination("https://example.com/page", ["*"], OWN)).toEqual({ ok: true, url: "https://example.com/page" });
-    expect(validateDestination("http://example.com/", ["*"], OWN).ok).toBe(false);
-    expect(validateDestination("https://user:pass@example.com/", ["*"], OWN).ok).toBe(false);
+    expect(validateDestination("https://example.com/page", ["*"], OWN)).toEqual(Result.succeed("https://example.com/page"));
+    expect(Result.isFailure(validateDestination("http://example.com/", ["*"], OWN))).toBe(true);
+    expect(Result.isFailure(validateDestination("https://user:pass@example.com/", ["*"], OWN))).toBe(true);
   });
 
   it("never accepts a link back to the proxy itself", () => {
-    expect(validateDestination("https://go.example/other", ["*"], OWN).ok).toBe(false);
-    expect(validateDestination("https://GO.example/other", ["go.example"], OWN).ok).toBe(false);
-    expect(validateDestination("https://github.example/", ["*"], OWN).ok).toBe(false);
+    expect(Result.isFailure(validateDestination("https://go.example/other", ["*"], OWN))).toBe(true);
+    expect(Result.isFailure(validateDestination("https://GO.example/other", ["go.example"], OWN))).toBe(true);
+    expect(Result.isFailure(validateDestination("https://github.example/", ["*"], OWN))).toBe(true);
   });
 });
