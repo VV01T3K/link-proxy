@@ -2,6 +2,8 @@
 
 Stable short links that redirect to destinations you can change later. A Cloudflare Worker with a D1 database, an admin page behind Cloudflare Access, and per-link visit counts.
 
+It is written in [Effect](https://effect.website) throughout: the Worker is an Effect program, the admin page is a [Foldkit](https://foldkit.dev) app, and the infrastructure is an [Alchemy](https://alchemy.run) stack.
+
 `https://go.wsiwiec.com/portfolio` → any `https` URL, and the target can be changed without touching links already shared.
 
 It serves several hostnames, each with its own set of links: `go.wsiwiec.com` for general short links and `github.wsiwiec.com` for GitHub shortcuts.
@@ -14,7 +16,7 @@ It serves several hostnames, each with its own set of links: `go.wsiwiec.com` fo
 - The special slug `_fallback` catches every path on its hostname that has no link of its own and appends that path to its destination. With `_fallback` on `github.wsiwiec.com` set to `https://github.com/VV01T3K`, `github.wsiwiec.com/link-proxy/issues` goes to `https://github.com/VV01T3K/link-proxy/issues`. A named link always wins, a paused link stays paused, and the bare hostname goes to the fallback address when it has no `_root`.
 - A fallback refuses paths that are not pages: anything with a part starting with a dot or underscore (`/.git/config`, `/_profiler`) or ending in an asset, script or config extension (`/favicon.ico`, `/js/app.js`). These come from vulnerability scanners and from browsers on their own, so they get a 404 and are not counted. File views such as `/repo/blob/main/.gitignore` still pass. If a real destination is refused, give it a named link.
 - Without a `_root` or `_fallback`, anything undefined returns 404.
-- Destinations can be any `https` URL, except links back to the proxy itself. To restrict them, set `ALLOWED_HOSTS` in `wrangler.jsonc` to a comma-separated list of exact hostnames, e.g. `github.com,gist.github.com`.
+- Destinations can be any `https` URL, except links back to the proxy itself. To restrict them, set `ALLOWED_HOSTS` in `alchemy.run.ts` to a comma-separated list of exact hostnames, e.g. `github.com,gist.github.com`.
 - The incoming query string is never forwarded to the destination.
 - Edits take effect immediately.
 - Visits are counted per link per day; see [Visit statistics](#visit-statistics).
@@ -33,60 +35,68 @@ What is stored about a visitor: nothing that identifies them. To tell whether a 
 
 Clicks recorded before this feature was deployed have no unique-visitor or breakdown data.
 
+## How it is built
+
+| Part | Where | Built on |
+| --- | --- | --- |
+| Infrastructure: D1 database, Access application, Worker, domains, cron | `alchemy.run.ts` | Alchemy 2 (`@alchemy.run/cloudflare`) |
+| Admin API spec, shared by the Worker and the admin page | `src/shared/api.ts` | `effect/http-api` (`HttpApi`) |
+| Worker: redirects, API handlers, visit stats, daily cleanup | `src/worker/` | Effect 4, `@effect/sql-d1`, `effect/jose` |
+| Admin page | `src/admin/`, `admin/index.html` | Foldkit, built with Vite |
+
+The admin page calls the API through a client derived from the same `HttpApi` value the Worker implements, so a change to a path or a shape fails to compile on both sides.
+
 ## Deploy
 
-Needs a Cloudflare account with `wsiwiec.com` on Cloudflare DNS.
-
-### 1. Worker and database
+Needs a Cloudflare account with `wsiwiec.com` on Cloudflare DNS, and [Bun](https://bun.sh).
 
 ```bash
-npm install
-npx wrangler login
-npx wrangler d1 create link-proxy
+bun install
+bunx alchemy profile edit --add Cloudflare   # connect Alchemy to the account, once
 ```
 
-Copy the printed `database_id` into `wrangler.jsonc`, replacing `REPLACE_WITH_D1_DATABASE_ID`. Then:
+Put the Access settings in `.env` (git-ignored). They are read at deploy time:
 
 ```bash
-npm run migrate      # creates the tables in the remote database
-npx wrangler deploy
+ACCESS_ALLOWED_EMAILS=you@example.com           # who may use the admin page, comma-separated
+ACCESS_SERVICE_TOKEN_IDS=                       # optional: Access service tokens for scripts, comma-separated
+ACCESS_APPLICATION_ID=                          # optional: an Access application made by hand, to take over
 ```
 
-The deploy creates the DNS record and certificate for each hostname in `routes`.
+Then:
+
+```bash
+bun run plan     # what would change
+bun run deploy   # deploys the prod stage
+```
+
+The deploy creates or updates, in one go:
+
+- the D1 database `link-proxy`, applying any new file in `migrations/`;
+- the Cloudflare Access application in front of `go.wsiwiec.com/admin` and `go.wsiwiec.com/api`, with an Allow policy for `ACCESS_ALLOWED_EMAILS` and, if set, a Service Auth policy for `ACCESS_SERVICE_TOKEN_IDS`;
+- the Worker `link-proxy` with the admin page as its static assets, a custom domain for each hostname, and the daily cleanup cron.
+
+The Worker gets the Access application's AUD tag from the deploy itself, so nothing needs copying by hand. It checks the signed token Access attaches to each request, so the API stays closed if the Access application is ever removed or pointed at the wrong path.
+
+Production state is kept in the Cloudflare account; other stages keep theirs in `.alchemy/`.
+
+### Moving an existing Wrangler deployment to Alchemy
+
+The first `alchemy deploy` against resources Wrangler created must adopt them rather than create new ones:
+
+```bash
+bunx alchemy deploy --stage prod --adopt
+```
+
+- The D1 database is adopted by its name, `link-proxy`. Its migration history is copied from Wrangler's `d1_migrations` table into Alchemy's `__alchemy_migrations`, so no migration runs twice. The old table is left as it was.
+- The Worker is adopted by its name, `link-proxy`, with its custom domains.
+- To keep the Access application made in the dashboard, and its AUD tag, set `ACCESS_APPLICATION_ID` to its id (in Zero Trust, the application's overview page). Its policies are replaced by the ones in `alchemy.run.ts`, so list every email and service token that should keep access. Without the id, Alchemy creates a new application and the Worker uses its AUD tag.
+
+Take a backup first (see [Backup](#backup)).
 
 ### Hostnames
 
-To add or change a hostname, edit both `routes` and `LINK_HOSTS` in `wrangler.jsonc`, then deploy. The first hostname in `LINK_HOSTS` carries the admin page and API, and is the only one Cloudflare Access needs to cover; the others serve redirects only.
-
-Public redirects work from this point. The admin API rejects every request until step 3 is done.
-
-### 2. Cloudflare Access
-
-Access is Cloudflare's login screen. It sits in front of the admin paths and only lets you through. It is free for up to 50 users; signing up for Zero Trust may ask for a payment card even on the free plan.
-
-In the Cloudflare dashboard, open **Zero Trust**. Menu names move around between dashboard versions, so treat these as a guide:
-
-1. If this is your first time, choose a **team name**. Your team domain is `<team-name>.cloudflareaccess.com`.
-2. Under **Settings → Authentication**, check the login methods. "One-time PIN" (a code emailed to you) is on by default; you can add GitHub if you prefer.
-3. Under **Access → Applications**, add a **Self-hosted** application:
-   - Name: `link-proxy`
-   - Two public hostnames: `go.wsiwiec.com` with path `admin`, and `go.wsiwiec.com` with path `api`
-   - Do not add the bare hostname without a path, or visitors would need to log in to follow a link.
-4. Add a policy with action **Allow** that includes only your email address.
-5. After saving, open the application and copy its **Application Audience (AUD) Tag**.
-
-### 3. Connect the two
-
-Put the team domain and the AUD tag into `vars` in `wrangler.jsonc`:
-
-```jsonc
-"ACCESS_TEAM_DOMAIN": "<team-name>.cloudflareaccess.com",
-"ACCESS_AUD": "<the AUD tag>"
-```
-
-Then run `npx wrangler deploy` again. Neither value is a secret.
-
-The Worker checks the signed token Access attaches to each request, so the API stays closed if the Access application is ever removed or pointed at the wrong path.
+To add or change a hostname, edit `LINK_HOSTS` in `alchemy.run.ts` and deploy. The first hostname carries the admin page and API, and is the only one Cloudflare Access covers; the others serve redirects only.
 
 ## Admin page
 
@@ -127,20 +137,18 @@ curl "$LP/api/audit?limit=50" "${AUTH[@]}"                                # rece
 ### Backup
 
 ```bash
-npx wrangler d1 export link-proxy --remote --output backup.sql   # everything, including history and counts
+bunx wrangler d1 export link-proxy --remote --output backup.sql   # everything, including history and counts
 ```
 
 ## Development
 
 ```bash
-echo 'DEV_ACCESS_EMAIL=dev@localhost' > .dev.vars   # local stand-in for the Access login, git-ignored
-npm run migrate:local                     # create the tables in the local database
-npm run dev                               # http://localhost:8787, admin page at /admin
-npm test                                  # runs inside the Workers runtime
-npm run typecheck
-npm run types                             # regenerate worker-configuration.d.ts after editing wrangler.jsonc
+bun run dev         # the whole stack locally: Worker in workerd, local D1, admin page from Vite at /admin/
+bun run test        # the Worker over HTTP, in workerd with a local D1
+bun run typecheck   # the Worker, the admin page, the stack and the tests
+bun run build       # the admin page alone, into dist/
 ```
 
-`npm run dev` assumes the default port 8787. `DEV_ACCESS_EMAIL` only takes effect for requests to `localhost`, so it cannot open the deployed site.
+`bun run dev` needs no Cloudflare account: the Access application is not created locally, and the Worker signs every request to `localhost` in as `dev@localhost` instead.
 
-New tables or columns go in a new file under `migrations/`, applied with `npm run migrate`.
+New tables or columns go in a new file under `migrations/`; the next `dev` or `deploy` applies it.
