@@ -11,6 +11,7 @@ import {
   env,
   generateSecretKey,
   generateSigningKey,
+  keySetFetches,
   put,
   withToken,
 } from "./helpers";
@@ -65,6 +66,13 @@ describe("Cloudflare Access tokens", () => {
     const audit = await call("/api/audit?limit=200", { headers: AUTH });
     const { entries } = await audit.json<{ entries: AuditEntry[] }>();
     expect(entries.find((entry) => entry.slug === "by-service")?.actor).toBe("service:backup-script.access");
+  });
+
+  it("fetches the Access key set once, not on every request", async () => {
+    await call("/api/me", { headers: AUTH });
+    const before = keySetFetches.count;
+    for (let i = 0; i < 3; i++) expect((await call("/api/me", { headers: AUTH })).status).toBe(200);
+    expect(keySetFetches.count).toBe(before);
   });
 
   it("no longer accepts a bearer token", async () => {

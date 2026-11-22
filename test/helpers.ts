@@ -35,9 +35,15 @@ export const generateSigningKey = (kid = KEY_ID) =>
 // Stand in for Cloudflare Access: one signing key, published at the team's certs URL.
 const accessKey = await generateSigningKey();
 
+/** How many times the Worker has fetched the Access key set. */
+export const keySetFetches = { count: 0 };
+
 vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
   const url = input instanceof Request ? input.url : String(input);
-  if (url === `https://${TEAM}/cdn-cgi/access/certs`) return Response.json({ keys: [accessKey.publicJwk] });
+  if (url === `https://${TEAM}/cdn-cgi/access/certs`) {
+    keySetFetches.count++;
+    return Response.json({ keys: [accessKey.publicJwk] });
+  }
   throw new Error(`unexpected outbound fetch: ${url}`);
 });
 

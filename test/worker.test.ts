@@ -43,7 +43,7 @@ describe("public redirects", () => {
 
   it("returns 404 for unknown, disabled, nested and reserved paths", async () => {
     await put("off", { destination_url: "https://github.com/octocat", enabled: false });
-    for (const path of ["/missing", "/off", "/a/b", "/favicon.ico", "/admin", "/_root"]) {
+    for (const path of ["/missing", "/off", "/a/b", "/favicon.ico", "/admin/x", "/_root"]) {
       expect((await call(path)).status, path).toBe(404);
     }
   });
@@ -79,6 +79,12 @@ describe("public redirects", () => {
     const res = await call("/portfolio", { method: "POST" });
     expect(res.status).toBe(405);
     expect(res.headers.get("Allow")).toBe("GET, HEAD");
+  });
+
+  it("sends /admin to the admin page at /admin/", async () => {
+    const res = await call("/admin");
+    expect(res.status).toBe(307);
+    expect(res.headers.get("Location")).toBe("/admin/");
   });
 
   it("serves a health check", async () => {
@@ -183,6 +189,30 @@ describe("redirects API", () => {
     expect(mine[0].current).toBeNull();
     expect(mine[1].previous?.destination_url).toBe("https://github.com/one");
     expect(mine[2].previous).toBeNull();
+  });
+
+  it("lists changes recorded before links had a hostname", async () => {
+    // Snapshots stored before 0002_hosts had no `host`; 0005 fills it in from the row.
+    const legacy = JSON.stringify({
+      slug: "legacy",
+      destination_url: "https://github.com/octocat",
+      status_code: 302,
+      enabled: true,
+      updated_at: "2026-01-01T00:00:00.000Z",
+    });
+    await env.DB.prepare(
+      "INSERT INTO audit (at, action, host, slug, actor, previous, current) VALUES ('2026-01-01T00:00:00.000Z', 'put', 'go.example', 'legacy', 'someone', NULL, ?)",
+    )
+      .bind(legacy)
+      .run();
+    const migrations = (env as unknown as { TEST_MIGRATIONS: { name: string; queries: string[] }[] }).TEST_MIGRATIONS;
+    const backfill = migrations.find((migration) => migration.name.startsWith("0005"));
+    for (const query of backfill?.queries ?? []) await env.DB.prepare(query).run();
+
+    const res = await call("/api/audit?limit=200", { headers: AUTH });
+    expect(res.status).toBe(200);
+    const { entries } = await res.json<{ entries: AuditEntry[] }>();
+    expect(entries.find((entry) => entry.slug === "legacy")?.current?.host).toBe("go.example");
   });
 
   it("validates the audit limit", async () => {

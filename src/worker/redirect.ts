@@ -79,6 +79,10 @@ export const handleRedirect = Effect.gen(function* () {
   }
 
   const site = yield* currentSite;
+  // The admin page lives at /admin/; its assets are served before the Worker runs.
+  if (site.url.pathname === "/admin") {
+    return HttpServerResponse.empty({ status: 307, headers: { Location: "/admin/", ...NO_STORE } });
+  }
   const path = site.url.pathname.replace(/\/+$/, "");
   const target = yield* findTarget(site.host, path);
   if (Option.isNone(target)) return text("Not found", 404);

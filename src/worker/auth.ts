@@ -30,6 +30,8 @@ export class AccessKeySets extends LayerMap.Service<AccessKeySets>()("link-proxy
       Layer.provide(FetchHttpClient.layer),
       Layer.provide(Layer.succeed(FetchHttpClient.RequestInit, { redirect: "manual" })),
     ),
+  // Keep each key set between requests; the key set itself refetches when its keys expire or rotate.
+  idleTimeToLive: "1 day",
 }) {}
 
 const unauthorized = new Unauthorized({ error: "Unauthorized" });

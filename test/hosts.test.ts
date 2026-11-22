@@ -121,7 +121,7 @@ describe("fallback pass-through", () => {
 
   it("never passes reserved or internal paths through", async () => {
     await withFallback();
-    for (const path of ["/admin", "/admin/app.js", "/_root", "/_fallback", "/_fallback/x"]) {
+    for (const path of ["/admin/x", "/admin/app.js", "/_root", "/_fallback", "/_fallback/x"]) {
       expect((await visit(path)).status, path).toBe(404);
     }
   });
